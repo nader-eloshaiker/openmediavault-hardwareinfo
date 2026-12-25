@@ -1,6 +1,6 @@
 # openmediavault-hardwareinfo
 
-**[Website](https://nader-eloshaiker.github.io/openmediavault-hardwareinfo/)** · [Download](https://github.com/nader-eloshaiker/openmediavault-hardwareinfo/releases) · [Report wrong hardware](https://github.com/nader-eloshaiker/openmediavault-hardwareinfo/issues/new?template=hardware.yml)
+**[Website](https://nader-eloshaiker.github.io/openmediavault-hardwareinfo/)** · [Download](https://github.com/nader-eloshaiker/openmediavault-hardwareinfo/releases) · [Report wrong hardware](https://github.com/nader-eloshaiker/openmediavault-hardwareinfo/issues/new?template=hardware.yml) · [Forum thread](https://forum.openmediavault.org/index.php?thread/59767-openmediavault-hardwareinfo-see-the-hardware-in-your-nas-pcie-lanes-memory-slots/)
 
 An OpenMediaVault 8 plugin that shows the hardware of your server under **Diagnostics › Hardware**: what is installed, how it is connected, how fast it runs, and what holds it back.
 
