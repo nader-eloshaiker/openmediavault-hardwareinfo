@@ -37,11 +37,14 @@ sleeping disk. Serials and MAC addresses stay hidden.
 > Celeron) and an Arm virtual machine. If something looks wrong on yours,
 > please tell me.
 
-1. Download the `.deb` file from the
-   [releases page](https://github.com/nader-eloshaiker/openmediavault-hardwareinfo/releases).
-2. In OMV, open **System › Plugins**, click **Upload** and choose the file.
-3. Select **openmediavault-hardwareinfo** and click **Install**.
-4. Reload the page and open **Diagnostics › Hardware**.
+Log in to your NAS as root (keyboard or SSH) and run:
+
+```sh
+wget -O - https://nader-eloshaiker.github.io/openmediavault-hardwareinfo/install | bash
+```
+
+Then reload OMV in your browser and open **Diagnostics › Hardware**.
+Updates show up in **System › Update Management**, like any other plugin.
 
 ## Something wrong?
 

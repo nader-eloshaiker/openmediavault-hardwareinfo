@@ -24,7 +24,8 @@ openmediavault-hardwareinfo: an OpenMediaVault 8 plugin that shows the hardware 
 | `usr/share/openmediavault/datamodels/`, `confdb/` | the `showserials` setting |
 | `tests/` | helper tests on recorded machines (`tests/fixtures/`), PHP tests in `php:8.4-cli` (Docker), workbench checks |
 | `tools/` | `gen-workbench.py`, `nas-deploy.sh` |
-| `docs/design.md` | the design |
+| `etc/apt/`, `usr/share/keyrings/` | the plugin's signed apt source, its pin (this plugin only) and public key |
+| `docs/` | the website (GitHub Pages, `pages.yml`), `install` (one-command installer), `design.md`, `releasing.md` |
 
 ## Commands
 

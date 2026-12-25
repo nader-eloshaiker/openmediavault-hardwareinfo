@@ -39,3 +39,4 @@ github:
 exclude:
   - seo-notes.md
   - design.md
+  - releasing.md
