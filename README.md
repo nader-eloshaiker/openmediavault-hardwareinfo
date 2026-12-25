@@ -5,7 +5,7 @@
 An OpenMediaVault 8 plugin that shows the hardware of your server under **Diagnostics › Hardware**: what is installed, how it is connected, how fast it runs, and what holds it back.
 
 > [!WARNING]
-> **This is a beta.** It was tested on two x86-64 NAS models only (an AMD Ryzen 7 2700 and an Intel Celeron J4125 machine), and on an Arm virtual machine, but on no real Arm board. Some values can be wrong or missing on your hardware. If you see one, please [report it](#report-wrong-hardware): that is how the plugin gets better.
+> **This is a beta.** I tested it on two x86-64 NAS models (an AMD Ryzen 7 2700 and an Intel Celeron J4125 machine) and an Arm virtual machine. Forum testers have since tried it on a few more machines, Arm boards included. Some values can be wrong or missing on your hardware. If you see one, please [report it](#report-wrong-hardware): that is how the plugin gets better.
 
 > [!NOTE]
 > **The plugin only reads.** It changes no hardware setting, loads no driver, and never sends a command to a disk, so it does not wake sleeping disks (no SMART, no `hdparm`). It uses only the drivers that come with the Debian kernel.

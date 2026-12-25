@@ -181,6 +181,37 @@ class Fixtures(unittest.TestCase):
         self.assertTrue(any(d["kind"] == "virtio" for d in inv["storage"]["disks"]))
         self.assertTrue(lv["interval"] > 0)
 
+    def test_rk3588_board(self):
+        # tools/synthetic-fixtures.py; from the CM3588 report in the forum.
+        inv, lv, found = run("synthetic-rk3588")
+        self.assertEqual(inv["cpu"]["model"],
+                         "Rockchip RK3588 (4 x Cortex-A55 + 4 x Cortex-A76)")
+        self.assertEqual(inv["system"]["boot"], "devicetree")
+        self.assertTrue(inv["system"]["uboot"].startswith("2017.09"))
+        kinds = {g["kind"]: g for g in inv["graphics"]}
+        self.assertEqual(kinds["gpu"]["name"], "Mali-G610")
+        self.assertTrue(kinds["display"]["display_only"])
+        self.assertEqual(kinds["npu"]["driver"], "RKNPU")
+        self.assertEqual(inv["memory"]["dt_bytes"], 8 << 30)
+        self.assertEqual(lv["dmc_hz"], 528000000)
+
+    def test_odroid_hc4_armhf(self):
+        # A 32-bit kernel: core types from /proc/cpuinfo, not "ARMv8 Processor".
+        inv, lv, found = run("synthetic-odroid-hc4-armhf")
+        self.assertEqual(inv["cpu"]["model"],
+                         "Amlogic S905X3/S905D3/S905Y3 (4 x Cortex-A55)")
+        self.assertEqual(inv["system"]["boot"], "devicetree")
+        self.assertEqual([g["name"] for g in inv["graphics"]], ["Arm Mali (Bifrost)"])
+        ddr = [s for s in lv["sensors"] if s["chip"] == "ddr_thermal"]
+        self.assertEqual((ddr[0]["group"], ddr[0]["device"]), ("memory", None))
+
+    def test_soc_names(self):
+        self.assertEqual(hw.soc_name(["raspberrypi,4-model-b", "brcm,bcm2711"]),
+                         "Broadcom BCM2711")
+        self.assertEqual(hw.soc_name(["radxa,rock-5b", "rockchip,rk3588"]),
+                         "Rockchip RK3588")
+        self.assertIsNone(hw.soc_name(["linux,dummy-virt"]))
+
     def test_ts877_ryzen(self):
         # An AMD desktop board: a 10 GbE card on one of its four lanes.
         inv, lv, found = run("ts877-ryzen7-2700")
