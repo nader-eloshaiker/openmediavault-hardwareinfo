@@ -1,7 +1,7 @@
 blank_issues_enabled: false
 contact_links:
   - name: Forum thread
-    url: https://forum.openmediavault.org/index.php?board/13-plugins/
+    url: https://forum.openmediavault.org/index.php?thread/59767-openmediavault-hardwareinfo-see-the-hardware-in-your-nas-pcie-lanes-memory-slots/
     about: Questions and general talk about the plugin.
   - name: NVIDIA graphics cards
     url: https://github.com/nader-eloshaiker/openmediavault-nvidiamanagement/issues

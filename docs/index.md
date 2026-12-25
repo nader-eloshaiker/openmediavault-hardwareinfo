@@ -51,7 +51,8 @@ Updates show up in **System › Update Management**, like any other plugin.
 Open the **Report** page, click copy, and paste it into
 [this form](https://github.com/nader-eloshaiker/openmediavault-hardwareinfo/issues/new?template=hardware.yml).
 That's it. Raspberry Pi and other Arm owners: I would love to hear from
-you, even if everything looks right. ([More on reporting](reporting.md).)
+you, even if everything looks right. ([More on reporting](reporting.md), or talk to me in the
+[forum thread](https://forum.openmediavault.org/index.php?thread/59767-openmediavault-hardwareinfo-see-the-hardware-in-your-nas-pcie-lanes-memory-slots/).)
 
 ---
 
