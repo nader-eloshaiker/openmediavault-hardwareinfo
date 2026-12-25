@@ -1,0 +1,6 @@
+version: "1.0"
+type: route
+data:
+  url: "/diagnostics/hardware/storage"
+  title: _("Storage")
+  component: omv-diagnostics-hardware-storage-tabs-page

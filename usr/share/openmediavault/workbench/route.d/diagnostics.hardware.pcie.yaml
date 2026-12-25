@@ -1,0 +1,6 @@
+version: "1.0"
+type: route
+data:
+  url: "/diagnostics/hardware/pcie"
+  title: _("PCIe")
+  component: omv-diagnostics-hardware-pcie-datatable-page

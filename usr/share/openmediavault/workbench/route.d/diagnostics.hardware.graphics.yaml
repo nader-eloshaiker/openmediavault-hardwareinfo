@@ -1,0 +1,6 @@
+version: "1.0"
+type: route
+data:
+  url: "/diagnostics/hardware/graphics"
+  title: _("Graphics")
+  component: omv-diagnostics-hardware-graphics-datatable-page

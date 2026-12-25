@@ -1,0 +1,6 @@
+version: "1.0"
+type: route
+data:
+  url: "/diagnostics/hardware"
+  title: _("Hardware")
+  component: omv-diagnostics-hardware-navigation-page

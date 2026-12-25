@@ -1,0 +1,8 @@
+version: "1.0"
+type: navigation-item
+data:
+  path: "diagnostics.hardware.storage"
+  position: 60
+  text: _("Storage")
+  icon: "mdi:harddisk"
+  url: "/diagnostics/hardware/storage"

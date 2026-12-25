@@ -1,0 +1,15 @@
+{
+	"type": "config",
+	"id": "conf.service.hardwareinfo",
+	"title": "Hardware information",
+	"queryinfo": {
+		"xpath": ".//services/hardwareinfo",
+		"iterable": false
+	},
+	"properties": {
+		"showserials": {
+			"type": "boolean",
+			"default": false
+		}
+	}
+}

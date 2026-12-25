@@ -1,0 +1,8 @@
+version: "1.0"
+type: navigation-item
+data:
+  path: "diagnostics.hardware.overview"
+  position: 10
+  text: _("Overview")
+  icon: "mdi:clipboard-text-outline"
+  url: "/diagnostics/hardware/overview"

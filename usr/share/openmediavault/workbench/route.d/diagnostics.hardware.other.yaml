@@ -1,0 +1,6 @@
+version: "1.0"
+type: route
+data:
+  url: "/diagnostics/hardware/other"
+  title: _("Other devices")
+  component: omv-diagnostics-hardware-other-datatable-page

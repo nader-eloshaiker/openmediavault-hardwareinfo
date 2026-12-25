@@ -1,0 +1,18 @@
+version: "1.0"
+type: dashboard-widget
+data:
+  id: 0d9c2e57-8a1f-4b63-9e4d-3b7f6a2c1e08
+  permissions:
+    role:
+      - admin
+  title: _("Processor power")
+  description: _("The power the processor package draws now (RAPL), where the processor reports it.")
+  reloadPeriod: 5000
+  type: value
+  value:
+    icon: "mdi:flash"
+    title: _("Processor power")
+    value: "{% if cpu_power %}{{ cpu_power }} W{% else %}No reading{% endif %}"
+    request:
+      service: HardwareInfo
+      method: getGauges

@@ -1,0 +1,30 @@
+Source: openmediavault-hardwareinfo
+Section: admin
+XB-Plugin-Section: utilities
+Priority: optional
+Maintainer: Nader Eloshaiker <1904325+nader-eloshaiker@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13), python3
+Standards-Version: 4.7.2
+Homepage: https://github.com/nader-eloshaiker/openmediavault-hardwareinfo
+Vcs-Git: https://github.com/nader-eloshaiker/openmediavault-hardwareinfo.git
+Vcs-Browser: https://github.com/nader-eloshaiker/openmediavault-hardwareinfo
+
+Package: openmediavault-hardwareinfo
+Architecture: all
+Depends: openmediavault (>= 8),
+         python3 (>= 3.9),
+         pciutils,
+         usbutils,
+         ethtool,
+         dmidecode,
+         ${misc:Depends}
+Suggests: vainfo
+Description: OpenMediaVault hardware information plugin
+ Shows the hardware of the server in openmediavault: processor, memory
+ modules, integrated graphics, PCIe devices and their links, storage and
+ network controllers, USB, sensors and firmware, with live clock speeds,
+ power, temperatures and throughput. It points out problems such as a
+ card on too few PCIe lanes or memory below its rated speed.
+ .
+ It only reads: it changes no hardware setting, loads no driver and wakes
+ no disk. It works on x86-64 and Arm.

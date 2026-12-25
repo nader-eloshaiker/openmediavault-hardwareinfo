@@ -1,0 +1,8 @@
+version: "1.0"
+type: navigation-item
+data:
+  path: "diagnostics.hardware.processor"
+  position: 20
+  text: _("Processor")
+  icon: "mdi:cpu-64-bit"
+  url: "/diagnostics/hardware/processor"

@@ -1,0 +1,6 @@
+version: "1.0"
+type: route
+data:
+  url: "/diagnostics/hardware/usb"
+  title: _("USB")
+  component: omv-diagnostics-hardware-usb-datatable-page

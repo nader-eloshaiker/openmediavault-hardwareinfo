@@ -1,0 +1,8 @@
+version: "1.0"
+type: navigation-item
+data:
+  path: "diagnostics.hardware.other"
+  position: 110
+  text: _("Other devices")
+  icon: "mdi:dots-horizontal-circle-outline"
+  url: "/diagnostics/hardware/other"

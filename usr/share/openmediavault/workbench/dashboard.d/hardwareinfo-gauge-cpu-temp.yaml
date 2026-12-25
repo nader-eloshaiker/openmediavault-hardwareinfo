@@ -1,0 +1,27 @@
+version: "1.0"
+type: dashboard-widget
+data:
+  id: 5f3b8d21-6c4a-4e97-8b0d-1a7e9c2f5d36
+  permissions:
+    role:
+      - admin
+  title: _("Processor temperature")
+  description: _("The processor package temperature.")
+  reloadPeriod: 5000
+  type: chart
+  chart:
+    type: gauge
+    maxHeight: "150px"
+    min: 0
+    max: 100
+    displayValue: true
+    request:
+      service: HardwareInfo
+      method: getGauges
+    label:
+      formatter: template
+      formatterConfig: "{% if value == value %}{{ value | tofixed(0) }} °C{% else %}No reading{% endif %}"
+    dataConfig:
+      - label: _("Temperature")
+        prop: cpu_temp
+        backgroundColor: "#4cd964"

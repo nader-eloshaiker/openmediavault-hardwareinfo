@@ -1,0 +1,8 @@
+version: "1.0"
+type: navigation-item
+data:
+  path: "diagnostics.hardware.system"
+  position: 100
+  text: _("System")
+  icon: "mdi:information-outline"
+  url: "/diagnostics/hardware/system"

@@ -1,0 +1,8 @@
+version: "1.0"
+type: navigation-item
+data:
+  path: "diagnostics.hardware.settings"
+  position: 130
+  text: _("Settings")
+  icon: "mdi:cog-outline"
+  url: "/diagnostics/hardware/settings"

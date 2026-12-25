@@ -1,0 +1,17 @@
+openmediavault-hardwareinfo (8.0.0) stable; urgency=low
+
+  * First release: Diagnostics > Hardware shows the processor, memory
+    modules, integrated graphics, PCIe devices and their links, storage
+    and network controllers, USB, sensors and firmware, with live clock
+    speeds, power, temperatures and throughput.
+  * Findings point out problems such as a card on too few PCIe lanes,
+    a network card that its PCIe link holds back, or memory below its
+    rated speed. A report page gives a plain-text copy for forum posts,
+    without serial numbers or MAC addresses.
+  * Dashboard widgets for the hardware summary, the clock per CPU,
+    processor temperature and power, integrated graphics and findings.
+  * Beta: tested on two x86-64 NAS models and an Arm virtual machine
+    only. The Overview and Report pages say so, and the Report page
+    tells how to report hardware that the plugin shows wrongly.
+
+ -- Nader Eloshaiker <1904325+nader-eloshaiker@users.noreply.github.com>  Thu, 24 Dec 2026 14:00:00 +1100

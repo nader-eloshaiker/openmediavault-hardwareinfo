@@ -1,0 +1,8 @@
+version: "1.0"
+type: navigation-item
+data:
+  path: "diagnostics.hardware.report"
+  position: 120
+  text: _("Report")
+  icon: "mdi:text-box-outline"
+  url: "/diagnostics/hardware/report"

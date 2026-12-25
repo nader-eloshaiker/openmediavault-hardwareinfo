@@ -1,0 +1,6 @@
+version: "1.0"
+type: route
+data:
+  url: "/diagnostics/hardware/memory"
+  title: _("Memory")
+  component: omv-diagnostics-hardware-memory-tabs-page

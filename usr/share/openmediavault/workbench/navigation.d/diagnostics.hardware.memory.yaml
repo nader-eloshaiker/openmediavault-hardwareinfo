@@ -1,0 +1,8 @@
+version: "1.0"
+type: navigation-item
+data:
+  path: "diagnostics.hardware.memory"
+  position: 30
+  text: _("Memory")
+  icon: "mdi:memory"
+  url: "/diagnostics/hardware/memory"

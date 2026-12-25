@@ -1,0 +1,36 @@
+name: Install or page problem
+description: The plugin does not install, a page shows an error, or the dashboard widgets fail.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a wrong or missing value, use the **Hardware shown wrongly or
+        left out** form. For a security problem, do not use this form:
+        report it privately (see SECURITY.md).
+  - type: input
+    id: versions
+    attributes:
+      label: Plugin, OMV and kernel versions
+      placeholder: "openmediavault-hardwareinfo 8.0.0, OMV 8.9.4, 6.12.57+deb13-amd64"
+    validations:
+      required: true
+  - type: input
+    id: machine
+    attributes:
+      label: Machine
+      placeholder: "QNAP TS-453D"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Copy the error message. A screenshot also helps.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Output of `journalctl -u openmediavault-engined -n 50`
+      render: text

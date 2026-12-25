@@ -1,0 +1,8 @@
+version: "1.0"
+type: navigation-item
+data:
+  path: "diagnostics.hardware.graphics"
+  position: 40
+  text: _("Graphics")
+  icon: "mdi:monitor"
+  url: "/diagnostics/hardware/graphics"

@@ -1,0 +1,8 @@
+version: "1.0"
+type: navigation-item
+data:
+  path: "diagnostics.hardware"
+  position: 15
+  text: _("Hardware")
+  icon: "mdi:chip"
+  url: "/diagnostics/hardware"

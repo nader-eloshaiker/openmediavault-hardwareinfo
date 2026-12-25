@@ -1,0 +1,1914 @@
+#!/usr/bin/python3
+#
+# This file is part of openmediavault-hardwareinfo.
+#
+# openmediavault-hardwareinfo is free software: you can redistribute it
+# and/or modify it under the terms of the GNU General Public License as
+# published by the Free Software Foundation, either version 3 of the
+# License, or any later version.
+#
+# openmediavault-hardwareinfo is distributed in the hope that it will be
+# useful, but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
+# Public License for more details.
+#
+# You should have received a copy of the GNU General Public License along
+# with openmediavault-hardwareinfo. If not, see
+# <http://www.gnu.org/licenses/>.
+"""Read-only hardware facts for openmediavault-hardwareinfo.
+
+  hardwareinfo get [inventory] [live] [findings] [--refresh]
+  hardwareinfo record [--live]
+
+`get` prints one JSON object with the parts asked for. The inventory (what
+is installed) is cached in /run/hardwareinfo and rebuilt when the device
+lists change; live readings are rates between this call and the last one.
+
+The program never writes to hardware, never loads a module and never sends
+a command to a disk: no SMART, no hdparm, and the drivetemp sensor chip is
+never read, because reading it wakes sleeping disks.
+
+`record` prints a test fixture (gzip, base64): every file, directory and
+command output the collectors used, with serial numbers, UUIDs and MAC
+addresses blanked. The tests replay it.
+"""
+
+import base64
+import gzip
+import hashlib
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import time
+
+VERSION = 1
+RUN_DIR = "/run/hardwareinfo"
+INVENTORY_FILE = RUN_DIR + "/inventory.json"
+LIVE_FILE = RUN_DIR + "/live.json"
+READ_LIMIT = 1 << 20
+PCI_ADDR = re.compile(r"^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$")
+USB_DEV = re.compile(r"^\d+-\d+(\.\d+)*$")
+
+# Text that firmware puts where a value should be.
+PLACEHOLDERS = {
+    "", "default string", "to be filled by o.e.m.", "to be filled by oem",
+    "system product name", "system manufacturer", "system version",
+    "not specified", "not applicable", "not available", "none", "unknown",
+    "o.e.m.", "oem", "0123456789", "123456789", "x.x", "type1productconfigid",
+    "default", "n/a", "na", "undefined", "not present", "<bad index>",
+    "-", "--", "base board product name", "base board manufacturer", "chassis manufacturer",
+    "chassis version", "sku", "invalid", "empty", "no asset tag",
+}
+
+
+def clean(value):
+    """The value, or None if it is empty or a firmware placeholder."""
+    if value is None:
+        return None
+    value = re.sub(r"\s{2,}", " ", str(value).strip().strip("\x00").strip())
+    if value.lower() in PLACEHOLDERS or set(value) <= {"0", " ", "f", "F", "x"}:
+        return None
+    return value
+
+
+# ---------------------------------------------------------------- access
+
+class Env:
+    """The machine: files, links and commands. Replaced by the tests."""
+
+    def read(self, path, binary=False):
+        try:
+            with open(path, "rb") as f:
+                data = f.read(READ_LIMIT)
+        except OSError:
+            return None
+        return data if binary else data.decode("utf-8", "replace")
+
+    def listdir(self, path):
+        try:
+            return sorted(os.listdir(path))
+        except OSError:
+            return []
+
+    def readlink(self, path):
+        try:
+            return os.readlink(path)
+        except OSError:
+            return None
+
+    def realpath(self, path):
+        return os.path.realpath(path)
+
+    def exists(self, path):
+        return os.path.exists(path)
+
+    def isdir(self, path):
+        return os.path.isdir(path)
+
+    def run(self, argv, timeout=10):
+        """(exit status, output) of a program, or (None, None) if it is
+        missing or did not finish. No shell; LC_ALL=C."""
+        env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
+        try:
+            proc = subprocess.run(argv, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL,
+                                  stdin=subprocess.DEVNULL, env=env,
+                                  timeout=timeout, check=False)
+        except (OSError, subprocess.SubprocessError):
+            return None, None
+        return proc.returncode, proc.stdout[:READ_LIMIT].decode("utf-8",
+                                                                "replace")
+
+    def time(self):
+        return time.time()
+
+    def sleep(self, seconds):
+        time.sleep(seconds)
+
+
+SERIAL_FILES = re.compile(
+    r"(/serial|/serial_number|_serial|_uuid|/uuid|/wwid|/wwn|/cid|"
+    r"/net/[^/]+/(address|perm_addr|broadcast)|/boot_id)$")
+SERIAL_LINES = re.compile(
+    r"^(\s*(Serial Number|UUID|Asset Tag|Part Number Serial|Module Serial|"
+    r"Permanent address|Serial)\s*:).*$", re.M | re.I)
+
+
+def sanitize(path, data):
+    """Blank serial numbers, UUIDs and MAC addresses in a recorded file."""
+    if data is None:
+        return None
+    if isinstance(data, bytes):
+        if path.endswith("/eeprom") or path.endswith("/nvmem"):
+            data = bytearray(data)
+            for start, end in ((325, 329), (517, 521)):
+                for i in range(start, min(end, len(data))):
+                    data[i] = 0
+            return bytes(data)
+        return data
+    if SERIAL_FILES.search(path):
+        if "/net/" in path:
+            return "00:00:00:00:00:00\n"
+        return "REMOVED\n"
+    return data
+
+
+def sanitize_output(argv, out):
+    if out is None:
+        return None
+    out = SERIAL_LINES.sub(lambda m: m.group(1) + " REMOVED", out)
+    # MAC addresses in tool output.
+    return re.sub(r"\b([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\b",
+                  "00:00:00:00:00:00", out)
+
+
+class Recorder(Env):
+    """Env that keeps everything it saw, for a test fixture."""
+
+    def __init__(self):
+        self.data = {"files": {}, "dirs": {}, "links": {}, "real": {},
+                     "exists": {}, "isdir": {}, "cmds": {}, "times": []}
+
+    def read(self, path, binary=False):
+        value = Env.read(self, path, binary)
+        value = sanitize(path, value)
+        if isinstance(value, bytes):
+            stored = {"b64": base64.b64encode(value).decode()}
+        else:
+            stored = value
+        self.data["files"].setdefault(path, []).append(stored)
+        return value
+
+    def listdir(self, path):
+        value = Env.listdir(self, path)
+        self.data["dirs"][path] = value
+        return value
+
+    def readlink(self, path):
+        value = Env.readlink(self, path)
+        self.data["links"][path] = value
+        return value
+
+    def realpath(self, path):
+        value = Env.realpath(self, path)
+        self.data["real"][path] = value
+        return value
+
+    def exists(self, path):
+        value = Env.exists(self, path)
+        self.data["exists"][path] = value
+        return value
+
+    def isdir(self, path):
+        value = Env.isdir(self, path)
+        self.data["isdir"][path] = value
+        return value
+
+    def run(self, argv, timeout=10):
+        rc, out = Env.run(self, argv, timeout)
+        out = sanitize_output(argv, out)
+        self.data["cmds"].setdefault(" ".join(argv), []).append([rc, out])
+        return rc, out
+
+    def time(self):
+        value = Env.time(self)
+        self.data["times"].append(value)
+        return value
+
+
+class Replay(Env):
+    """Env that answers from a recorded fixture. A path read more than
+    once gives its recorded values in order, then the last one again."""
+
+    def __init__(self, data):
+        self.data = data
+        self.pos = {}
+        self.slept = 0.0
+
+    def _next(self, table, key):
+        values = self.data[table].get(key)
+        if not values:
+            return None
+        i = self.pos.get((table, key), 0)
+        self.pos[(table, key)] = i + 1
+        return values[min(i, len(values) - 1)]
+
+    def read(self, path, binary=False):
+        value = self._next("files", path)
+        if isinstance(value, dict):
+            raw = base64.b64decode(value["b64"])
+            return raw if binary else raw.decode("utf-8", "replace")
+        if value is not None and binary:
+            return value.encode("utf-8", "replace")
+        return value
+
+    def listdir(self, path):
+        return list(self.data["dirs"].get(path, []))
+
+    def readlink(self, path):
+        return self.data["links"].get(path)
+
+    def realpath(self, path):
+        return self.data["real"].get(path, path)
+
+    def exists(self, path):
+        return bool(self.data["exists"].get(path, path in self.data["files"]))
+
+    def isdir(self, path):
+        return bool(self.data["isdir"].get(path, path in self.data["dirs"]))
+
+    def run(self, argv, timeout=10):
+        value = self._next("cmds", " ".join(argv))
+        return (None, None) if value is None else (value[0], value[1])
+
+    def time(self):
+        times = self.data.get("times") or [0.0]
+        i = self.pos.get("time", 0)
+        self.pos["time"] = i + 1
+        if i < len(times):
+            return times[i]
+        return times[-1] + self.slept + i
+
+    def sleep(self, seconds):
+        self.slept += seconds
+
+
+def rd(env, path):
+    value = env.read(path)
+    return value.strip() if value is not None else None
+
+
+def rint(env, path, base=10):
+    value = rd(env, path)
+    try:
+        return int(value, base) if value is not None else None
+    except ValueError:
+        return None
+
+
+def link_name(env, path):
+    target = env.readlink(path)
+    return os.path.basename(target) if target else None
+
+
+def cpu_list(text):
+    """'0-3,8' -> [0, 1, 2, 3, 8]."""
+    cpus = []
+    for part in (text or "").strip().split(","):
+        if not part:
+            continue
+        if "-" in part:
+            a, b = part.split("-", 1)
+            if a.isdigit() and b.isdigit():
+                cpus.extend(range(int(a), int(b) + 1))
+        elif part.isdigit():
+            cpus.append(int(part))
+    return cpus
+
+
+def parse_kv(text, sep=":"):
+    result = {}
+    for line in (text or "").splitlines():
+        key, found, value = line.partition(sep)
+        if found:
+            result.setdefault(key.strip(), value.strip())
+    return result
+
+
+# ---------------------------------------------------------------- dmidecode
+
+def parse_dmidecode(text):
+    """dmidecode text output -> (smbios version, [records]). A record is a
+    dict of its fields; list fields are kept under 'name[]'."""
+    version, records, cur, key, title_next = None, [], None, None, False
+    for line in (text or "").splitlines():
+        m = re.match(r"^SMBIOS ([\d.]+) present", line)
+        if m:
+            version = m.group(1)
+            continue
+        m = re.match(r"^Handle (0x[0-9A-Fa-f]+), DMI type (\d+)", line)
+        if m:
+            cur = {"_type": int(m.group(2))}
+            records.append(cur)
+            title_next, key = True, None
+            continue
+        if cur is None:
+            continue
+        if title_next:
+            cur["_title"] = line.strip()
+            title_next = False
+            continue
+        if line.startswith("\t\t"):
+            if key:
+                cur.setdefault(key + "[]", []).append(line.strip())
+        elif line.startswith("\t"):
+            k, _, v = line.strip().partition(":")
+            key = k.strip()
+            cur[key] = v.strip()
+        elif not line.strip():
+            cur = None
+    return version, records
+
+
+def dmi_size_mb(text):
+    m = re.match(r"^(\d+)\s*(bytes|kB|KB|MB|GB|TB)", text or "")
+    if not m:
+        return None
+    n = int(m.group(1))
+    return {"bytes": n / 1048576, "kB": n / 1024, "KB": n / 1024, "MB": n,
+            "GB": n * 1024, "TB": n * 1048576}[m.group(2)]
+
+
+def dmi_int(text):
+    m = re.match(r"^(\d+)", text or "")
+    return int(m.group(1)) if m else None
+
+
+def dmi_float(text):
+    m = re.match(r"^([\d.]+)", text or "")
+    try:
+        return float(m.group(1)) if m else None
+    except ValueError:
+        return None
+
+
+def collect_dmi(env):
+    rc, out = env.run(["dmidecode", "-t", "0,1,2,3,4,9,16,17"])
+    if rc != 0 or not out:
+        return None, []
+    return parse_dmidecode(out)
+
+
+# ---------------------------------------------------------------- PCI
+
+LANE_MBS = {2.5: 250.0, 5.0: 500.0, 8.0: 984.6, 16.0: 1969.2, 32.0: 3938.5,
+            64.0: 7563.0}
+PCIE_GEN = {2.5: 1, 5.0: 2, 8.0: 3, 16.0: 4, 32.0: 5, 64.0: 6}
+
+
+def link_speed(text):
+    m = re.match(r"^([\d.]+) GT/s", text or "")
+    if not m:
+        return None
+    speed = float(m.group(1))
+    return speed if speed in LANE_MBS else None
+
+
+def link_width(text):
+    try:
+        width = int(text)
+    except (TypeError, ValueError):
+        return None
+    return width if 0 < width <= 32 else None
+
+
+def bandwidth_mbs(speed, width):
+    if speed is None or width is None:
+        return None
+    return round(LANE_MBS[speed] * width, 1)
+
+
+def parse_lspci(text):
+    devices, cur = {}, None
+    for line in (text or "").splitlines():
+        if not line.strip():
+            cur = None
+            continue
+        key, _, value = line.partition(":")
+        value = value.strip()
+        if key == "Slot":
+            cur = {"modules": []}
+            devices[value] = cur
+            continue
+        if cur is None:
+            continue
+        m = re.match(r"^(.*?)\s*\[([0-9a-f]{4,6})\]$", value)
+        name, ident = (m.group(1), m.group(2)) if m else (value, None)
+        if key in ("Class", "Vendor", "Device", "SVendor", "SDevice"):
+            cur[key.lower()] = name
+            cur[key.lower() + "_id"] = ident
+        elif key == "Rev":
+            cur["rev"] = value
+        elif key == "ProgIf":
+            cur["progif"] = value
+        elif key == "Driver":
+            cur["driver"] = value
+        elif key == "Module":
+            cur["modules"].append(value)
+        elif key == "IOMMUGroup":
+            cur["iommu_group"] = value
+    return devices
+
+
+def collect_pci(env):
+    base = "/sys/bus/pci/devices"
+    rc, out = env.run(["lspci", "-vmm", "-nn", "-D", "-k"])
+    names = parse_lspci(out) if rc == 0 else {}
+    devices = []
+    for addr in env.listdir(base):
+        if not PCI_ADDR.match(addr):
+            continue
+        path = base + "/" + addr
+        real = env.realpath(path)
+        parent = os.path.basename(os.path.dirname(real))
+        info = names.get(addr, {})
+        cls = rd(env, path + "/class") or ""
+        dev = {
+            "addr": addr,
+            "class_id": cls[2:6] if cls.startswith("0x") else None,
+            "progif": cls[6:8] if cls.startswith("0x") else None,
+            "class": info.get("class"),
+            "vendor": info.get("vendor"),
+            "device": info.get("device"),
+            "svendor": info.get("svendor"),
+            "sdevice": info.get("sdevice"),
+            "vendor_id": (rd(env, path + "/vendor") or "")[2:] or None,
+            "device_id": (rd(env, path + "/device") or "")[2:] or None,
+            "rev": info.get("rev"),
+            "driver": link_name(env, path + "/driver") or info.get("driver"),
+            "modules": info.get("modules", []),
+            "parent": parent if PCI_ADDR.match(parent) else None,
+            "cur_speed": link_speed(rd(env, path + "/current_link_speed")),
+            "cur_width": link_width(rd(env, path + "/current_link_width")),
+            "max_speed": link_speed(rd(env, path + "/max_link_speed")),
+            "max_width": link_width(rd(env, path + "/max_link_width")),
+        }
+        devices.append(dev)
+    return devices
+
+
+def pci_index(devices):
+    return {d["addr"]: d for d in devices}
+
+
+def pci_chain(index, addr):
+    """The device and the bridges above it, nearest first."""
+    chain, seen = [], set()
+    while addr and addr in index and addr not in seen:
+        seen.add(addr)
+        chain.append(index[addr])
+        addr = index[addr]["parent"]
+    return chain
+
+
+def path_ceiling(index, addr):
+    """(MB/s, address of the narrowest link) on the way to the CPU."""
+    best, where = None, None
+    for dev in pci_chain(index, addr):
+        bw = bandwidth_mbs(dev["cur_speed"], dev["cur_width"])
+        if bw is not None and (best is None or bw < best):
+            best, where = bw, dev["addr"]
+    return best, where
+
+
+def add_pci_paths(devices, slots):
+    index = pci_index(devices)
+    slot_by_addr = {s["bus_addr"]: s for s in slots if s.get("bus_addr")}
+    for dev in devices:
+        dev["bandwidth"] = bandwidth_mbs(dev["cur_speed"], dev["cur_width"])
+        dev["max_bandwidth"] = bandwidth_mbs(dev["max_speed"], dev["max_width"])
+        ceiling, where = path_ceiling(index, dev["addr"])
+        dev["path_bandwidth"] = ceiling
+        dev["path_narrowest"] = where
+        dev["depth"] = len(pci_chain(index, dev["addr"])) - 1
+        slot = None
+        for hop in pci_chain(index, dev["addr"]):
+            if hop["addr"] in slot_by_addr:
+                slot = slot_by_addr[hop["addr"]]["designation"]
+                break
+        dev["slot"] = slot
+        parent = index.get(dev["parent"]) if dev["parent"] else None
+        # What the link could do: the lower of the two ends' maximum.
+        cap_speed, cap_width = dev["max_speed"], dev["max_width"]
+        if parent is not None:
+            if parent["max_speed"] and cap_speed:
+                cap_speed = min(cap_speed, parent["max_speed"])
+            if parent["max_width"] and cap_width:
+                cap_width = min(cap_width, parent["max_width"])
+        dev["link_cap_speed"] = cap_speed
+        dev["link_cap_width"] = cap_width
+    return devices
+
+
+def collect_slots(records):
+    slots = []
+    for r in records:
+        if r["_type"] != 9:
+            continue
+        addr = (r.get("Bus Address") or "").lower()
+        slots.append({
+            "designation": clean(r.get("Designation")),
+            "type": clean(r.get("Type")),
+            "usage": clean(r.get("Current Usage")),
+            "length": clean(r.get("Length")),
+            "bus_addr": addr if PCI_ADDR.match(addr) else None,
+        })
+    return slots
+
+
+# ---------------------------------------------------------------- CPU
+
+ARM_PARTS = {
+    0xd03: "Cortex-A53", 0xd04: "Cortex-A35", 0xd05: "Cortex-A55",
+    0xd07: "Cortex-A57", 0xd08: "Cortex-A72", 0xd09: "Cortex-A73",
+    0xd0a: "Cortex-A75", 0xd0b: "Cortex-A76", 0xd0c: "Neoverse N1",
+    0xd0d: "Cortex-A77", 0xd40: "Neoverse V1", 0xd41: "Cortex-A78",
+    0xd44: "Cortex-X1", 0xd46: "Cortex-A510", 0xd47: "Cortex-A710",
+    0xd48: "Cortex-X2", 0xd49: "Neoverse N2", 0xd4d: "Cortex-A715",
+    0xd4e: "Cortex-X3", 0xd80: "Cortex-A520", 0xd81: "Cortex-A720",
+    0xd82: "Cortex-X4",
+}
+ARM_IMPLEMENTERS = {0x41: "Arm", 0x42: "Broadcom", 0x48: "HiSilicon",
+                    0x4e: "NVIDIA", 0x51: "Qualcomm", 0x61: "Apple",
+                    0xc0: "Ampere"}
+FEATURES = [
+    # (flag in /proc/cpuinfo, name shown)
+    ("vmx", "VT-x"), ("svm", "AMD-V"), ("aes", "AES"), ("sha_ni", "SHA"),
+    ("avx", "AVX"), ("avx2", "AVX2"), ("avx512f", "AVX-512"),
+    ("rdrand", "RDRAND"), ("asimd", "NEON"), ("sha2", "SHA-2"),
+    ("sha512", "SHA-512"), ("crc32", "CRC32"), ("atomics", "LSE atomics"),
+    ("sve", "SVE"), ("sve2", "SVE2"),
+]
+
+
+def lscpu_fields(text):
+    try:
+        data = json.loads(text or "")
+    except ValueError:
+        return []
+    fields = []
+
+    def walk(items):
+        for item in items or []:
+            fields.append((item.get("field", "").rstrip(":"), item.get("data")))
+            walk(item.get("children"))
+    walk(data.get("lscpu"))
+    return fields
+
+
+def collect_cpu(env, dmi_records):
+    base = "/sys/devices/system/cpu"
+    rc, out = env.run(["lscpu", "-J"])
+    fields = lscpu_fields(out) if rc == 0 else []
+    first = {}
+    for k, v in fields:
+        first.setdefault(k, v)
+    cpuinfo = env.read("/proc/cpuinfo") or ""
+    info = parse_kv(cpuinfo)
+    flags = set((info.get("flags") or info.get("Features") or "").split())
+    online = cpu_list(rd(env, base + "/online"))
+    cores, packages, clusters_seen = set(), set(), set()
+    for n in online:
+        topo = "%s/cpu%d/topology/" % (base, n)
+        pkg = rint(env, topo + "physical_package_id")
+        core = rint(env, topo + "core_id")
+        packages.add(pkg)
+        cores.add((pkg, core, rint(env, topo + "cluster_id")))
+    cpu = {
+        "arch": first.get("Architecture") or os.uname().machine,
+        "vendor": clean(first.get("Vendor ID")),
+        "model": clean(info.get("model name")) or clean(first.get("Model name")),
+        "bios_model": clean(first.get("BIOS Model name")),
+        "family": clean(first.get("CPU family")),
+        "model_id": clean(first.get("Model")),
+        "stepping": clean(first.get("Stepping")),
+        "microcode": clean(info.get("microcode")),
+        "threads": len(online) or None,
+        "cores": len(cores) or None,
+        "sockets": len([p for p in packages if p is not None]) or 1,
+        "features": [name for flag, name in FEATURES if flag in flags],
+        "flags_count": len(flags),
+    }
+    # Arm: the core types from the ID registers, grouped.
+    types = {}
+    for n in online:
+        midr = rint(env, "%s/cpu%d/regs/identification/midr_el1" % (base, n), 16)
+        if midr is None:
+            continue
+        impl, part = (midr >> 24) & 0xff, (midr >> 4) & 0xfff
+        name = ARM_PARTS.get(part) if impl == 0x41 else None
+        name = name or "%s 0x%03x" % (ARM_IMPLEMENTERS.get(impl, "0x%02x" % impl),
+                                     part)
+        types.setdefault(name, []).append(n)
+    cpu["core_types"] = [{"name": k, "cpus": v} for k, v in types.items()]
+    if not cpu["model"] and types:
+        known = all(k in ARM_PARTS.values() for k in types)
+        cpu["model"] = " + ".join("%d x %s" % (len(v), k)
+                                  for k, v in types.items()) \
+            if known or not cpu["bios_model"] else cpu["bios_model"]
+    hybrid = {}
+    for pmu, kind in (("cpu_core", "performance"), ("cpu_atom", "efficiency")):
+        cpus = cpu_list(rd(env, "/sys/devices/%s/cpus" % pmu))
+        if cpus:
+            hybrid[kind] = cpus
+    cpu["hybrid"] = hybrid
+    # Frequency policies (one per cluster on Arm).
+    policies = []
+    for name in env.listdir(base + "/cpufreq"):
+        if not name.startswith("policy"):
+            continue
+        p = base + "/cpufreq/" + name
+        policies.append({
+            "cpus": cpu_list(rd(env, p + "/related_cpus")),
+            "min_khz": rint(env, p + "/cpuinfo_min_freq"),
+            "max_khz": rint(env, p + "/cpuinfo_max_freq"),
+            "base_khz": rint(env, p + "/base_frequency"),
+            "driver": rd(env, p + "/scaling_driver"),
+            "governor": rd(env, p + "/scaling_governor"),
+            "epp": rd(env, p + "/energy_performance_preference"),
+        })
+    policies.sort(key=lambda p: (p["cpus"] or [0])[0])
+    cpu["policies"] = policies
+    boost = rint(env, base + "/cpufreq/boost")
+    no_turbo = rint(env, base + "/intel_pstate/no_turbo")
+    cpu["boost"] = (boost == 1) if boost is not None else (
+        (no_turbo == 0) if no_turbo is not None else None)
+    cpu["pstate"] = rd(env, base + "/intel_pstate/status") or rd(
+        env, base + "/amd_pstate/status")
+    cpu["idle_driver"] = clean(rd(env, base + "/cpuidle/current_driver"))
+    for r in dmi_records:
+        if r["_type"] == 4 and clean(r.get("Version")):
+            cpu["socket"] = clean(r.get("Socket Designation"))
+            cpu["dmi_max_mhz"] = dmi_int(r.get("Max Speed"))
+            cpu["dmi_cur_mhz"] = dmi_int(r.get("Current Speed"))
+            cpu["ext_clock_mhz"] = dmi_int(r.get("External Clock"))
+            cpu["voltage"] = dmi_float(r.get("Voltage"))
+            break
+    # Caches, from cpu0 and the CPUs that share them.
+    caches, seen = [], set()
+    for n in online:
+        cdir = "%s/cpu%d/cache" % (base, n)
+        for idx in env.listdir(cdir):
+            if not idx.startswith("index"):
+                continue
+            d = cdir + "/" + idx
+            key = (rd(env, d + "/level"), rd(env, d + "/type"),
+                   rd(env, d + "/shared_cpu_list"))
+            if key in seen:
+                continue
+            seen.add(key)
+            size = rd(env, d + "/size")
+            m = re.match(r"^(\d+)K$", size or "")
+            caches.append({"level": int(key[0] or 0), "type": key[1],
+                           "size_kb": int(m.group(1)) if m else None,
+                           "shared": cpu_list(key[2])})
+    summary = {}
+    for c in caches:
+        k = (c["level"], c["type"])
+        s = summary.setdefault(k, {"level": c["level"], "type": c["type"],
+                                   "size_kb": c["size_kb"], "instances": 0,
+                                   "shared_by": len(c["shared"])})
+        s["instances"] += 1
+    cpu["caches"] = sorted(summary.values(),
+                           key=lambda c: (c["level"], c["type"] or ""))
+    vulns = []
+    for name in env.listdir(base + "/vulnerabilities"):
+        vulns.append({"name": name,
+                      "status": rd(env, base + "/vulnerabilities/" + name)})
+    cpu["vulnerabilities"] = vulns
+    cpu["iommu"] = bool(env.listdir("/sys/class/iommu"))
+    return cpu
+
+
+# ---------------------------------------------------------------- memory
+
+JEDEC_MAKERS = {
+    (0, 0x2c): "Micron", (0, 0xce): "Samsung", (0, 0xad): "SK hynix",
+    (0, 0x4f): "Transcend", (1, 0x98): "Kingston", (2, 0x9e): "Corsair",
+    (3, 0x0b): "Nanya", (4, 0xcd): "G.Skill", (4, 0xcb): "ADATA",
+    (4, 0xef): "Team Group", (5, 0x9b): "Crucial", (1, 0x94): "Smart Modular",
+    (0, 0xc1): "Infineon", (1, 0x7a): "Apacer", (2, 0x51): "Qimonda",
+    (6, 0x02): "Patriot", (3, 0x25): "Kingmax",
+}
+DDR4_MODULES = {1: "RDIMM", 2: "UDIMM", 3: "SO-DIMM", 4: "LRDIMM",
+                5: "Mini-RDIMM", 6: "Mini-UDIMM", 8: "SO-RDIMM",
+                9: "SO-UDIMM", 12: "SO-DIMM", 13: "SO-DIMM"}
+DDR4_DIE_GBIT = {0: 0.25, 1: 0.5, 2: 1, 3: 2, 4: 4, 5: 8, 6: 16, 7: 32,
+                 8: 12, 9: 24}
+SPEED_BINS = [1333, 1600, 1866, 2133, 2400, 2666, 2933, 3200, 3600, 4000,
+              4400, 4800, 5200, 5600, 6000, 6400, 6800, 7200, 8000, 8400,
+              8800]
+
+
+def mts_from_tck(tck_ps):
+    if not tck_ps:
+        return None
+    mts = 2000000.0 / tck_ps
+    for b in SPEED_BINS:
+        if abs(mts - b) / b < 0.015:
+            return b
+    return int(round(mts))
+
+
+def cycles(t_ps, tck_ps):
+    if not t_ps or not tck_ps:
+        return None
+    return int(math.ceil(t_ps / tck_ps - 0.025))
+
+
+def s8(b):
+    return b - 256 if b > 127 else b
+
+
+def bcd(b):
+    return (b >> 4) * 10 + (b & 0x0f) if (b >> 4) < 10 and (b & 0x0f) < 10 else None
+
+
+def jedec_maker(cont, code):
+    return JEDEC_MAKERS.get((cont & 0x7f, code))
+
+
+def decode_spd(data):
+    """Decode a DDR4 or DDR5 SPD EEPROM. None for anything else."""
+    if not data or len(data) < 256:
+        return None
+    b = data
+    if b[2] == 0x0C and len(b) >= 384:
+        mtb = 125
+        tck = b[18] * mtb + s8(b[125])
+        taa = b[24] * mtb + s8(b[123])
+        trcd = b[25] * mtb + s8(b[122])
+        trp = b[26] * mtb + s8(b[121])
+        tras = (((b[27] & 0x0f) << 8) | b[28]) * mtb
+        width = {0: 4, 1: 8, 2: 16, 3: 32}.get(b[12] & 7)
+        ranks = ((b[12] >> 3) & 7) + 1
+        bus = {0: 8, 1: 16, 2: 32, 3: 64}.get(b[13] & 7)
+        die = DDR4_DIE_GBIT.get(b[4] & 0x0f)
+        dies = (((b[6] >> 4) & 7) + 1) if (b[6] & 3) == 2 else 1
+        size_mb = None
+        if die and width and bus:
+            size_mb = int(die * 1024 / 8 * (bus / width) * ranks * dies)
+        year, week = bcd(b[323]), bcd(b[324])
+        speed = mts_from_tck(tck)
+        return {
+            "type": "DDR4", "module": DDR4_MODULES.get(b[3] & 0x0f),
+            "size_mb": size_mb, "ranks": ranks, "chip_width": width,
+            "die_gbit": die, "ecc": ((b[13] >> 3) & 3) == 1,
+            "speed": speed, "tck_ps": tck,
+            "cl": cycles(taa, tck), "trcd": cycles(trcd, tck),
+            "trp": cycles(trp, tck), "tras": cycles(tras, tck),
+            "maker": jedec_maker(b[320], b[321]),
+            "dram_maker": jedec_maker(b[350], b[351]) if len(b) > 351 else None,
+            "part": clean(bytes(b[329:349]).decode("ascii", "replace")),
+            "date": "%04d-W%02d" % (2000 + year, week)
+                    if year is not None and week and week <= 53 else None,
+            "xmp": len(b) > 385 and b[384] == 0x0C and b[385] == 0x4A,
+            "voltage": 1.2 if b[11] & 1 else None,
+        }
+    if b[2] == 0x12 and len(b) >= 640:
+        tck = b[20] | (b[21] << 8)
+        taa = b[30] | (b[31] << 8)
+        trcd = b[32] | (b[33] << 8)
+        trp = b[34] | (b[35] << 8)
+        tras = b[36] | (b[37] << 8)
+        year, week = bcd(b[515]), bcd(b[516])
+        return {
+            "type": "DDR5", "module": DDR4_MODULES.get(b[3] & 0x0f),
+            "size_mb": None, "ranks": None, "chip_width": None,
+            "die_gbit": None, "ecc": None,
+            "speed": mts_from_tck(tck), "tck_ps": tck,
+            "cl": cycles(taa, tck), "trcd": cycles(trcd, tck),
+            "trp": cycles(trp, tck), "tras": cycles(tras, tck),
+            "maker": jedec_maker(b[512], b[513]),
+            "dram_maker": jedec_maker(b[552], b[553]),
+            "part": clean(bytes(b[521:551]).decode("ascii", "replace")),
+            "date": "%04d-W%02d" % (2000 + year, week)
+                    if year is not None and week and week <= 53 else None,
+            "xmp": None, "voltage": 1.1,
+        }
+    return None
+
+
+def collect_spd(env):
+    base = "/sys/bus/i2c/devices"
+    found = []
+    for name in env.listdir(base):
+        d = base + "/" + name
+        chip = rd(env, d + "/name")
+        if chip == "ee1004":
+            path = d + "/eeprom"
+        elif chip == "spd5118":
+            path = None
+            for sub in env.listdir(d):
+                if env.exists(d + "/" + sub + "/nvmem"):
+                    path = d + "/" + sub + "/nvmem"
+                    break
+            if path is None and env.exists(d + "/eeprom"):
+                path = d + "/eeprom"
+        else:
+            continue
+        if not path:
+            continue
+        spd = decode_spd(env.read(path, binary=True))
+        if spd:
+            spd["addr"] = name
+            spd["driver"] = chip
+            found.append(spd)
+    return found
+
+
+def collect_memory(env, dmi_records):
+    meminfo = parse_kv(env.read("/proc/meminfo"))
+    mem = {"total_kb": dmi_int(meminfo.get("MemTotal")), "modules": [],
+           "arrays": []}
+    for r in dmi_records:
+        if r["_type"] == 16 and (r.get("Use") or "System Memory") == "System Memory":
+            mem["arrays"].append({
+                "max_mb": dmi_size_mb(r.get("Maximum Capacity")),
+                "slots": dmi_int(r.get("Number Of Devices")),
+                "ecc": clean(r.get("Error Correction Type")),
+            })
+        elif r["_type"] == 17:
+            size = r.get("Size") or ""
+            empty = not dmi_size_mb(size)
+            speed = dmi_int(r.get("Speed"))
+            conf = dmi_int(r.get("Configured Memory Speed")
+                           or r.get("Configured Clock Speed"))
+            mem["modules"].append({
+                "locator": clean(r.get("Locator")),
+                "bank": clean(r.get("Bank Locator")),
+                "size_mb": None if empty else dmi_size_mb(size),
+                "type": clean(r.get("Type")),
+                "detail": clean(r.get("Type Detail")),
+                "form": clean(r.get("Form Factor")),
+                "speed": speed,
+                "configured_speed": conf,
+                "voltage": dmi_float(r.get("Configured Voltage")),
+                "rank": dmi_int(r.get("Rank")),
+                "manufacturer": clean(r.get("Manufacturer")),
+                "part": clean(r.get("Part Number")),
+                "serial": clean(r.get("Serial Number")),
+                "data_width": dmi_int(r.get("Data Width")),
+                "total_width": dmi_int(r.get("Total Width")),
+            })
+    mem["spd"] = collect_spd(env)
+    # Channels from bank locators such as "P0 CHANNEL A".
+    channels = set()
+    for m in mem["modules"]:
+        if m["size_mb"]:
+            ch = re.search(r"CHANNEL\s*([A-Z0-9]+)", (m["bank"] or "") + " " +
+                           (m["locator"] or ""), re.I)
+            if ch:
+                channels.add(ch.group(1).upper())
+    mem["channels"] = len(channels) or None
+    edac = []
+    for mc in env.listdir("/sys/devices/system/edac/mc"):
+        if not re.match(r"^mc\d+$", mc):
+            continue
+        d = "/sys/devices/system/edac/mc/" + mc
+        edac.append({"mc": mc, "name": rd(env, d + "/mc_name"),
+                     "size_mb": rint(env, d + "/size_mb"),
+                     "ce": rint(env, d + "/ce_count"),
+                     "ue": rint(env, d + "/ue_count")})
+    mem["edac"] = edac
+    dmc = None
+    for name in env.listdir("/sys/class/devfreq"):
+        if "dmc" in name or "ddr" in name.lower():
+            dmc = "/sys/class/devfreq/" + name
+            break
+    mem["devfreq"] = {"name": os.path.basename(dmc),
+                      "max_hz": rint(env, dmc + "/max_freq")} if dmc else None
+    return mem
+
+
+# ---------------------------------------------------------------- graphics
+
+def is_integrated(dev, index):
+    if dev is None:
+        return True  # A GPU that is not on PCI is part of the SoC.
+    if dev["vendor_id"] == "8086" and dev["addr"].split(":")[1] == "00":
+        return True
+    if dev["vendor_id"] == "1002":
+        parent = index.get(dev["parent"]) if dev["parent"] else None
+        name = (parent or {}).get("device") or ""
+        return "internal" in name.lower()
+    return False
+
+
+def collect_graphics(env, pci):
+    index = pci_index(pci)
+    gpus = []
+    renders = {}
+    for name in env.listdir("/sys/class/drm"):
+        if name.startswith("renderD"):
+            renders[env.realpath("/sys/class/drm/%s/device" % name)] = name
+    for name in env.listdir("/sys/class/drm"):
+        if not re.match(r"^card\d+$", name):
+            continue
+        card = "/sys/class/drm/" + name
+        devpath = env.realpath(card + "/device")
+        addr = os.path.basename(devpath)
+        dev = index.get(addr) if PCI_ADDR.match(addr) else None
+        driver = link_name(env, card + "/device/driver")
+        render = renders.get(devpath)
+        gpu = {
+            "card": name, "pci": dev["addr"] if dev else None,
+            "name": (dev or {}).get("device") or clean(
+                rd(env, card + "/device/of_node/name")) or driver,
+            "vendor": (dev or {}).get("vendor"),
+            "driver": driver, "render": render,
+            "integrated": is_integrated(dev, index),
+            "outputs": [],
+        }
+        for sub in env.listdir("/sys/class/drm"):
+            if sub.startswith(name + "-"):
+                status = rd(env, "/sys/class/drm/%s/status" % sub)
+                if status:
+                    gpu["outputs"].append({"name": sub[len(name) + 1:],
+                                           "status": status})
+        if driver == "i915":
+            gpu["freq"] = {k: rint(env, "%s/gt_%s_freq_mhz" % (card, k))
+                           for k in ("min", "max", "boost", "RP0", "RPn")}
+        elif driver == "xe":
+            f = card + "/device/tile0/gt0/freq0"
+            gpu["freq"] = {"min": rint(env, f + "/min_freq"),
+                           "max": rint(env, f + "/max_freq"),
+                           "RP0": rint(env, f + "/rp0_freq"),
+                           "RPn": rint(env, f + "/rpn_freq")}
+        elif driver == "amdgpu":
+            gpu["vram_bytes"] = rint(env, card + "/device/mem_info_vram_total")
+            gpu["sclk_levels"] = (rd(env, card + "/device/pp_dpm_sclk") or "").splitlines()
+        devfreq = None
+        for d in env.listdir("/sys/class/devfreq"):
+            if env.realpath("/sys/class/devfreq/%s/device" % d) == devpath:
+                devfreq = d
+        if devfreq:
+            gpu["devfreq"] = devfreq
+            gpu["freq"] = {"min": rint(env, "/sys/class/devfreq/%s/min_freq" % devfreq),
+                           "max": rint(env, "/sys/class/devfreq/%s/max_freq" % devfreq)}
+        if gpu["integrated"] and render and render[7:].isdigit():
+            gpu["codecs"] = collect_vaapi(env, render)
+        if driver in ("vc4", "rockchip-drm", "sun4i-drm", "meson-drm") and not render:
+            gpu["display_only"] = True
+        gpus.append(gpu)
+    return gpus
+
+
+VA_CODECS = [("H264", "H.264"), ("HEVC", "HEVC"), ("VP8", "VP8"),
+             ("VP9", "VP9"), ("AV1", "AV1"), ("MPEG2", "MPEG-2"),
+             ("VC1", "VC-1"), ("JPEG", "JPEG")]
+
+
+def collect_vaapi(env, render):
+    if not env.exists("/usr/bin/vainfo"):
+        return None
+    rc, out = env.run(["vainfo", "--display", "drm", "--device",
+                       "/dev/dri/" + render], timeout=10)
+    if rc != 0 or not out:
+        return None
+    decode, encode = [], []
+    for line in out.splitlines():
+        m = re.match(r"^\s*VAProfile(\w+)\s*:\s*VAEntrypoint(\w+)", line)
+        if not m:
+            continue
+        for key, label in VA_CODECS:
+            if m.group(1).upper().startswith(key):
+                target = decode if m.group(2) == "VLD" else (
+                    encode if m.group(2).startswith("Enc") else None)
+                if target is not None and label not in target:
+                    target.append(label)
+    return {"decode": decode, "encode": encode}
+
+
+# ---------------------------------------------------------------- USB
+
+USB_CLASSES = {"01": "audio", "02": "communication", "03": "input",
+               "05": "physical", "06": "image", "07": "printer",
+               "08": "storage", "09": "hub", "0a": "communication",
+               "0b": "smart card", "0d": "security", "0e": "video",
+               "0f": "health", "10": "audio/video", "dc": "diagnostic",
+               "e0": "wireless", "ef": "miscellaneous", "fe": "application",
+               "ff": "vendor"}
+
+
+def parse_lsusb(text):
+    names = {}
+    for line in (text or "").splitlines():
+        m = re.match(r"^Bus (\d+) Device (\d+): ID [0-9a-f]{4}:[0-9a-f]{4} ?(.*)$",
+                     line)
+        if m:
+            names[(int(m.group(1)), int(m.group(2)))] = m.group(3).strip()
+    return names
+
+
+def collect_usb(env):
+    base = "/sys/bus/usb/devices"
+    rc, out = env.run(["lsusb"])
+    names = parse_lsusb(out) if rc == 0 else {}
+    devices = []
+    entries = env.listdir(base)
+    for name in entries:
+        if not (re.match(r"^usb\d+$", name) or USB_DEV.match(name)):
+            continue
+        d = base + "/" + name
+        bus, num = rint(env, d + "/busnum"), rint(env, d + "/devnum")
+        interfaces = []
+        for sub in entries:
+            if sub.startswith(name + ":"):
+                interfaces.append({
+                    "class": rd(env, base + "/" + sub + "/bInterfaceClass"),
+                    "driver": link_name(env, base + "/" + sub + "/driver"),
+                })
+        real = env.realpath(d)
+        controller = None
+        for part in real.split("/"):
+            if PCI_ADDR.match(part):
+                controller = part
+        root = name.startswith("usb")
+        parent = None
+        if not root:
+            parent = name.rsplit(".", 1)[0] if "." in name else "usb" + name.split("-")[0]
+        speed = rd(env, d + "/speed")
+        devices.append({
+            "name": name, "bus": bus, "devnum": num, "root": root,
+            "parent": parent, "controller": controller,
+            "vendor_id": rd(env, d + "/idVendor"),
+            "product_id": rd(env, d + "/idProduct"),
+            "manufacturer": clean(rd(env, d + "/manufacturer")),
+            "product": clean(rd(env, d + "/product")),
+            "lsusb": names.get((bus, num)),
+            "speed_mbps": float(speed) if speed and re.match(r"^[\d.]+$", speed) else None,
+            "version": rd(env, d + "/version"),
+            "class": rd(env, d + "/bDeviceClass"),
+            "max_power": rd(env, d + "/bMaxPower"),
+            "ports": rint(env, d + "/maxchild"),
+            "interfaces": interfaces,
+        })
+    tb = []
+    for name in env.listdir("/sys/bus/thunderbolt/devices"):
+        d = "/sys/bus/thunderbolt/devices/" + name
+        if env.exists(d + "/device_name"):
+            tb.append({"name": name, "vendor": clean(rd(env, d + "/vendor_name")),
+                       "device": clean(rd(env, d + "/device_name")),
+                       "authorized": rint(env, d + "/authorized")})
+    return devices, tb
+
+
+# ---------------------------------------------------------------- storage
+
+SKIP_BLOCK = re.compile(r"^(loop|ram|zram|dm-|md|nbd|sr|fd|mtdblock|zd|drbd|"
+                        r"bcache|rbd|nvme\d+c\d+n)|boot\d+$|rpmb$")
+
+
+def collect_storage(env, pci, usb):
+    index = pci_index(pci)
+    usb_index = {u["name"]: u for u in usb}
+    links = {}
+    for link in env.listdir("/sys/class/ata_link"):
+        m = re.match(r"^link(\d+)$", link)
+        if not m:
+            continue
+        real = env.realpath("/sys/class/ata_link/" + link)
+        port = re.search(r"/ata(\d+)/", real)
+        ctrl = None
+        for part in real.split("/"):
+            if PCI_ADDR.match(part):
+                ctrl = part
+        if port:
+            d = "/sys/class/ata_link/" + link
+            links[int(port.group(1))] = {
+                "port": int(port.group(1)), "controller": ctrl,
+                "speed": rd(env, d + "/sata_spd"),
+                "limit": rd(env, d + "/hw_sata_spd_limit"),
+            }
+    disks = []
+    for name in env.listdir("/sys/block"):
+        if SKIP_BLOCK.search(name):
+            continue
+        d = "/sys/block/" + name
+        real = env.realpath(d)
+        parts = real.split("/")
+        ctrl = None
+        usbdev = None
+        for part in parts:
+            if PCI_ADDR.match(part):
+                ctrl = part
+            if USB_DEV.match(part):
+                usbdev = part
+        port = re.search(r"/ata(\d+)/", real)
+        if name.startswith("nvme"):
+            kind = "nvme"
+        elif usbdev:
+            kind = "usb"
+        elif port:
+            kind = "sata"
+        elif name.startswith("mmcblk"):
+            kind = "mmc"
+        elif "/virtio" in real:
+            kind = "virtio"
+        elif "/host" in real:
+            kind = "scsi"
+        else:
+            kind = "other"
+        sectors = rint(env, d + "/size")
+        disk = {
+            "name": name, "kind": kind, "controller": ctrl,
+            "size_bytes": sectors * 512 if sectors is not None else None,
+            "rotational": rint(env, d + "/queue/rotational") == 1,
+            "removable": rint(env, d + "/removable") == 1,
+            "model": clean(rd(env, d + "/device/model")),
+            "vendor": clean(rd(env, d + "/device/vendor")),
+            "ata_port": int(port.group(1)) if port else None,
+            "usb": usbdev,
+        }
+        if kind == "nvme":
+            ctl = link_name(env, d + "/device")
+            disk["nvme"] = ctl
+        if kind == "mmc":
+            disk["mmc"] = {"name": clean(rd(env, d + "/device/name")),
+                           "type": rd(env, d + "/device/type"),
+                           "date": rd(env, d + "/device/date")}
+        if usbdev and usbdev in usb_index:
+            u = usb_index[usbdev]
+            disk["usb_speed"] = u["speed_mbps"]
+            disk["usb_driver"] = next((i["driver"] for i in u["interfaces"]
+                                       if i["driver"] in ("uas", "usb-storage")),
+                                      None)
+            disk["usb_bridge"] = u["lsusb"] or u["product"]
+        if disk["ata_port"] in links:
+            disk["link"] = links[disk["ata_port"]]
+            own = sorted(n for n, l in links.items()
+                         if l["controller"] == disk["link"]["controller"])
+            disk["port_index"] = own.index(disk["ata_port"]) + 1
+        disks.append(disk)
+    nvme = []
+    for name in env.listdir("/sys/class/nvme"):
+        d = "/sys/class/nvme/" + name
+        addr = rd(env, d + "/address")
+        nvme.append({"name": name, "model": clean(rd(env, d + "/model")),
+                     "firmware": clean(rd(env, d + "/firmware_rev")),
+                     "serial": clean(rd(env, d + "/serial")),
+                     "transport": rd(env, d + "/transport"),
+                     "pci": addr if addr and PCI_ADDR.match(addr) else None})
+    controllers = []
+    ports_per_ctrl = {}
+    for link in links.values():
+        ports_per_ctrl[link["controller"]] = ports_per_ctrl.get(link["controller"], 0) + 1
+    for dev in pci:
+        cls = dev["class_id"] or ""
+        if cls.startswith("01") or cls == "0805":
+            controllers.append({"pci": dev["addr"], "kind": {
+                "0106": "sata", "0108": "nvme", "0107": "sas", "0104": "raid",
+                "0101": "ide", "0100": "scsi", "0805": "sd"}.get(cls, "other"),
+                "ports": ports_per_ctrl.get(dev["addr"])})
+    for u in usb:
+        if any(i["class"] == "08" for i in u["interfaces"]):
+            controllers.append({"usb": u["name"], "kind": "usb"})
+    hosts = []
+    for name in env.listdir("/sys/class/mmc_host"):
+        real = env.realpath("/sys/class/mmc_host/" + name)
+        pci_addr = None
+        for part in real.split("/"):
+            if PCI_ADDR.match(part):
+                pci_addr = part
+        parent = real.split("/mmc_host/")[0] if "/mmc_host/" in real else ""
+        hosts.append({"name": name, "pci": pci_addr,
+                      "platform": None if pci_addr else (os.path.basename(parent) or None)})
+    return {"disks": disks, "nvme": nvme, "controllers": controllers,
+            "ata_links": sorted(links.values(), key=lambda l: l["port"]),
+            "mmc_hosts": hosts}
+
+
+# ---------------------------------------------------------------- network
+
+def parse_ethtool(text):
+    modes, in_modes, info = [], False, {}
+    for line in (text or "").splitlines():
+        s = line.strip()
+        if s.startswith("Supported link modes:"):
+            in_modes = True
+            s = s.split(":", 1)[1]
+        elif in_modes and ":" in s:
+            in_modes = False
+        if in_modes:
+            modes.extend(s.split())
+            continue
+        key, _, value = s.partition(":")
+        info.setdefault(key.strip(), value.strip())
+    speeds = []
+    for mode in modes:
+        m = re.match(r"^(\d+)base", mode)
+        if m:
+            speeds.append(int(m.group(1)))
+    return {"max_mbps": max(speeds) if speeds else None,
+            "modes": modes,
+            "wol_supported": info.get("Supports Wake-on"),
+            "wol": info.get("Wake-on"),
+            "port": info.get("Port")}
+
+
+def collect_network(env, pci):
+    nics = []
+    have_ethtool = env.exists("/usr/sbin/ethtool") or env.exists("/sbin/ethtool")
+    for name in env.listdir("/sys/class/net"):
+        d = "/sys/class/net/" + name
+        if not env.exists(d + "/device"):
+            continue
+        real = env.realpath(d + "/device")
+        addr = None
+        for part in real.split("/"):
+            if PCI_ADDR.match(part):
+                addr = part
+        usbdev = next((p for p in real.split("/") if USB_DEV.match(p)), None)
+        speed = rint(env, d + "/speed")
+        nic = {
+            "ifname": name, "pci": addr if not usbdev else None,
+            "usb": usbdev, "driver": link_name(env, d + "/device/driver"),
+            "kind": "wifi" if (env.exists(d + "/wireless") or
+                               env.exists(d + "/phy80211")) else "ethernet",
+            "speed_mbps": speed if speed and speed > 0 else None,
+            "duplex": rd(env, d + "/duplex"),
+            "operstate": rd(env, d + "/operstate"),
+            "mtu": rint(env, d + "/mtu"),
+            "mac": rd(env, d + "/address"),
+        }
+        if have_ethtool:
+            rc, out = env.run(["ethtool", name])
+            if rc == 0:
+                nic.update(parse_ethtool(out))
+            rc, out = env.run(["ethtool", "-i", name])
+            if rc == 0:
+                kv = parse_kv(out)
+                nic["firmware"] = clean(kv.get("firmware-version"))
+                nic["driver_version"] = clean(kv.get("version"))
+        nics.append(nic)
+    # Ports that share one PCIe device (functions of one card).
+    groups = {}
+    for nic in nics:
+        if nic["pci"]:
+            groups.setdefault(nic["pci"].rsplit(".", 1)[0], []).append(nic)
+    for nic in nics:
+        card = nic["pci"].rsplit(".", 1)[0] if nic["pci"] else None
+        nic["card"] = card
+        nic["ports_on_card"] = len(groups.get(card, [])) or 1
+    return nics
+
+
+# ---------------------------------------------------------------- system
+
+def collect_system(env, smbios, records):
+    sysinfo = {"smbios": smbios}
+    by_type = {}
+    for r in records:
+        by_type.setdefault(r["_type"], r)
+    bios, system, board, chassis = (by_type.get(i, {}) for i in (0, 1, 2, 3))
+    dmi = "/sys/class/dmi/id/"
+    sysinfo.update({
+        "vendor": clean(system.get("Manufacturer")) or clean(rd(env, dmi + "sys_vendor")),
+        "product": clean(system.get("Product Name")) or clean(rd(env, dmi + "product_name")),
+        "version": clean(system.get("Version")) or clean(rd(env, dmi + "product_version")),
+        "family": clean(system.get("Family")),
+        "sku": clean(system.get("SKU Number")),
+        "serial": clean(system.get("Serial Number")),
+        "uuid": clean(system.get("UUID")),
+        "board_vendor": clean(board.get("Manufacturer")) or clean(rd(env, dmi + "board_vendor")),
+        "board_name": clean(board.get("Product Name")) or clean(rd(env, dmi + "board_name")),
+        "board_version": clean(board.get("Version")),
+        "board_serial": clean(board.get("Serial Number")),
+        "chassis_type": clean(chassis.get("Type")),
+        "chassis_vendor": clean(chassis.get("Manufacturer")),
+        "bios_vendor": clean(bios.get("Vendor")) or clean(rd(env, dmi + "bios_vendor")),
+        "bios_version": clean(bios.get("Version")) or clean(rd(env, dmi + "bios_version")),
+        "bios_date": clean(bios.get("Release Date")) or clean(rd(env, dmi + "bios_date")),
+        "bios_revision": clean(bios.get("BIOS Revision")),
+        "firmware_revision": clean(bios.get("Firmware Revision")),
+    })
+    model = env.read("/sys/firmware/devicetree/base/model")
+    sysinfo["dt_model"] = clean(model)
+    compat = env.read("/sys/firmware/devicetree/base/compatible")
+    sysinfo["dt_compatible"] = [c for c in (compat or "").split("\x00") if c]
+    sysinfo["uefi"] = env.isdir("/sys/firmware/efi")
+    sb = env.read("/sys/firmware/efi/efivars/SecureBoot-"
+                  "8be4df61-93ca-11d2-aa0d-00e098032b8c", binary=True)
+    sysinfo["secure_boot"] = (sb[-1] == 1) if sb and len(sb) >= 5 else None
+    tpm = []
+    for name in env.listdir("/sys/class/tpm"):
+        if re.match(r"^tpm\d+$", name):
+            tpm.append({"name": name,
+                        "version": rint(env, "/sys/class/tpm/%s/tpm_version_major" % name)})
+    sysinfo["tpm"] = tpm
+    sysinfo["watchdog"] = [rd(env, "/sys/class/watchdog/%s/identity" % w)
+                           for w in env.listdir("/sys/class/watchdog")
+                           if re.match(r"^watchdog\d+$", w)]
+    sysinfo["rtc"] = [rd(env, "/sys/class/rtc/%s/name" % r)
+                      for r in env.listdir("/sys/class/rtc")]
+    sysinfo["ipmi"] = bool(env.listdir("/sys/class/ipmi")) or env.exists("/dev/ipmi0")
+    sysinfo["mei"] = bool(env.listdir("/sys/class/mei"))
+    sysinfo["rng"] = clean(rd(env, "/sys/class/misc/hw_random/rng_current"))
+    rc, out = env.run(["systemd-detect-virt"])
+    virt = (out or "").strip()
+    sysinfo["virt"] = virt if virt and virt != "none" else None
+    sysinfo["kernel"] = rd(env, "/proc/sys/kernel/osrelease")
+    sysinfo["debian"] = rd(env, "/etc/debian_version")
+    sysinfo["bluetooth"] = [b for b in env.listdir("/sys/class/bluetooth")
+                            if re.match(r"^hci\d+$", b)]
+    serial = []
+    for tty in env.listdir("/sys/class/tty"):
+        if re.match(r"^ttyS\d+$", tty) and (rint(env, "/sys/class/tty/%s/type" % tty) or 0) > 0:
+            serial.append(tty)
+    sysinfo["serial_ports"] = serial
+    sound = []
+    for line in (env.read("/proc/asound/cards") or "").splitlines():
+        m = re.match(r"^\s*(\d+)\s+\[[^\]]*\]:\s*(.*?)\s+-\s+(.*)$", line)
+        if m:
+            sound.append({"index": int(m.group(1)), "driver": m.group(2),
+                          "name": m.group(3)})
+    sysinfo["sound"] = sound
+    return sysinfo
+
+
+def installed(env, package):
+    return env.exists("/var/lib/dpkg/info/%s.list" % package)
+
+
+# ---------------------------------------------------------------- inventory
+
+def fingerprint(env):
+    parts = [rd(env, "/proc/sys/kernel/random/boot_id") or ""]
+    for d in ("/sys/bus/pci/devices", "/sys/bus/usb/devices", "/sys/block",
+              "/sys/class/net", "/sys/class/drm", "/sys/class/hwmon",
+              "/sys/bus/i2c/devices"):
+        parts.append(",".join(env.listdir(d)))
+    for p in ("openmediavault-qnap", "openmediavault-nvidiamanagement"):
+        parts.append(str(installed(env, p)))
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
+
+
+def safe(errors, name, func, default, *args):
+    try:
+        return func(*args)
+    except Exception as e:  # pylint: disable=broad-except
+        errors.append("%s: %s: %s" % (name, type(e).__name__, e))
+        return default
+
+
+def build_inventory(env):
+    errors = []
+    smbios, records = safe(errors, "dmi", collect_dmi, (None, []), env)
+    pci = safe(errors, "pci", collect_pci, [], env)
+    slots = safe(errors, "slots", collect_slots, [], records)
+    safe(errors, "pci paths", add_pci_paths, pci, pci, slots)
+    usb, tb = safe(errors, "usb", collect_usb, ([], []), env)
+    inv = {
+        "version": VERSION,
+        "system": safe(errors, "system", collect_system, {}, env, smbios, records),
+        "cpu": safe(errors, "cpu", collect_cpu, {}, env, records),
+        "memory": safe(errors, "memory", collect_memory, {}, env, records),
+        "pci": pci, "slots": slots, "usb": usb, "thunderbolt": tb,
+        "graphics": safe(errors, "graphics", collect_graphics, [], env, pci),
+        "storage": safe(errors, "storage", collect_storage, {}, env, pci, usb),
+        "network": safe(errors, "network", collect_network, [], env, pci),
+        "plugins": {"qnap": installed(env, "openmediavault-qnap"),
+                    "nvidia": installed(env, "openmediavault-nvidiamanagement")},
+    }
+    inv["hwmon_chips"] = sorted({rd(env, "/sys/class/hwmon/%s/name" % h) or "?"
+                                 for h in env.listdir("/sys/class/hwmon")})
+    inv["errors"] = errors
+    return inv
+
+
+def write_json(path, data):
+    os.makedirs(RUN_DIR, mode=0o700, exist_ok=True)
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f)
+    os.replace(tmp, path)
+
+
+def read_json(path):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def inventory(env, refresh=False, cache=True):
+    fp = fingerprint(env)
+    if cache and not refresh:
+        old = read_json(INVENTORY_FILE)
+        if old and old.get("version") == VERSION and old.get("fingerprint") == fp:
+            return old
+    inv = build_inventory(env)
+    inv["fingerprint"] = fp
+    inv["generated"] = int(env.time())
+    if cache:
+        try:
+            write_json(INVENTORY_FILE, inv)
+        except OSError:
+            pass
+    return inv
+
+
+# ---------------------------------------------------------------- live
+
+SENSOR_FILE = re.compile(r"^(temp|fan|in|power|curr|energy|humidity)(\d+)_input$")
+SKIP_CHIPS = {"drivetemp"}  # Reading it sends commands to the disks.
+QNAP_CHIPS = {"qnap8528", "qm2"}
+CHIP_GROUPS = [
+    (re.compile(r"^(coretemp|k10temp|zenpower|cpu_thermal|cpu\d*_thermal|"
+                r"soc_thermal|cpu-thermal|bigcore\d*_thermal|"
+                r"littlecore_thermal|center_thermal)$"), "cpu"),
+    (re.compile(r"^nvme$"), "nvme"),
+    (re.compile(r"^(acpitz|acpi_fan)$"), "acpi"),
+    (re.compile(r"^(amdgpu|i915|xe|radeon|nouveau|gpu_thermal|gpu\d*_thermal)$"), "gpu"),
+    (re.compile(r"^(jc42|spd5118|ddr_thermal)$"), "memory"),
+    (re.compile(r"^(nct\d+|it\d+|f71\w+|w83\w+|asus\w*|gigabyte_wmi|dell_smm|"
+                r"thinkpad|sch56\w+|lm\d+|adt\w+|emc\w+)$"), "board"),
+    (re.compile(r"^(pch_\w+|amd_pmc)$"), "chipset"),
+    (re.compile(r"^(rpi_volt|ina\d+|ltc\w+)$"), "power"),
+    (re.compile(r"^(pwmfan|gpio_fan)$"), "fan"),
+    (re.compile(r"^(qnap8528|qm2)$"), "qnap"),
+]
+
+
+def chip_group(name):
+    for rx, group in CHIP_GROUPS:
+        if rx.match(name or ""):
+            return group
+    return "other"
+
+
+def read_sensors(env, inv):
+    plugins = inv.get("plugins", {})
+    gpus = {g["pci"]: g for g in inv.get("graphics", []) if g.get("pci")}
+    nvme = {n["name"]: n for n in inv.get("storage", {}).get("nvme", [])}
+    sensors = []
+    for hw in env.listdir("/sys/class/hwmon"):
+        d = "/sys/class/hwmon/" + hw
+        chip = rd(env, d + "/name")
+        if chip in SKIP_CHIPS or (chip in QNAP_CHIPS and plugins.get("qnap")):
+            continue
+        devpath = env.realpath(d + "/device") if env.exists(d + "/device") else ""
+        dev = os.path.basename(devpath)
+        # A discrete graphics card belongs to its own plugin or none.
+        if dev in gpus and not gpus[dev].get("integrated"):
+            continue
+        owner = None
+        m = re.search(r"/nvme/(nvme\d+)$", devpath)
+        if m and m.group(1) in nvme:
+            owner = nvme[m.group(1)].get("model") or m.group(1)
+        files = env.listdir(d)
+        for f in files:
+            m = SENSOR_FILE.match(f)
+            if not m:
+                continue
+            kind, num = m.group(1), m.group(2)
+            prefix = "%s/%s%s_" % (d, kind, num)
+            value = rint(env, prefix + "input")
+            if value is None:
+                continue
+            s = {"chip": chip, "hwmon": hw, "group": chip_group(chip),
+                 "device": dev or None, "owner": owner, "kind": kind,
+                 "index": int(num), "label": rd(env, prefix + "label"),
+                 "value": value}
+            for limit in ("max", "crit", "min", "lcrit"):
+                if "%s%s_%s" % (kind, num, limit) in files:
+                    s[limit] = rint(env, prefix + limit)
+            for alarm in ("alarm", "crit_alarm", "max_alarm", "lcrit_alarm",
+                          "min_alarm"):
+                if "%s%s_%s" % (kind, num, alarm) in files and \
+                        rint(env, prefix + alarm) == 1:
+                    s["alarm"] = alarm
+            sensors.append(s)
+        for f in files:
+            m = re.match(r"^pwm(\d+)$", f)
+            if m:
+                value = rint(env, d + "/" + f)
+                if value is not None:
+                    sensors.append({"chip": chip, "hwmon": hw,
+                                    "group": chip_group(chip), "device": dev or None,
+                                    "owner": owner, "kind": "pwm",
+                                    "index": int(m.group(1)), "label": None,
+                                    "value": value, "max": 255})
+    have = {s["chip"].replace("-", "_") for s in sensors if s.get("chip")}
+    for z in env.listdir("/sys/class/thermal"):
+        if not z.startswith("thermal_zone"):
+            continue
+        ztype = rd(env, "/sys/class/thermal/%s/type" % z) or z
+        if ztype.replace("-", "_") in have or ztype == "x86_pkg_temp":
+            continue
+        temp = rint(env, "/sys/class/thermal/%s/temp" % z)
+        if temp is None:
+            continue
+        crit = None
+        for i in range(12):
+            t = rd(env, "/sys/class/thermal/%s/trip_point_%d_type" % (z, i))
+            if t is None:
+                break
+            if t == "critical":
+                crit = rint(env, "/sys/class/thermal/%s/trip_point_%d_temp" % (z, i))
+        sensors.append({"chip": ztype, "hwmon": z, "group": chip_group(ztype.replace("-", "_")),
+                        "device": None, "owner": None, "kind": "temp", "index": 1,
+                        "label": None, "value": temp, "crit": crit})
+    return sensors
+
+
+def parse_stat(text):
+    cpus = {}
+    for line in (text or "").splitlines():
+        m = re.match(r"^cpu(\d*)\s+(.*)$", line)
+        if m:
+            v = [int(x) for x in m.group(2).split()]
+            idle = v[3] + (v[4] if len(v) > 4 else 0)
+            cpus["all" if m.group(1) == "" else int(m.group(1))] = (sum(v[:8]), idle)
+    return cpus
+
+
+def sample(env, inv):
+    """Raw counters for rates, plus the readings that need no rate."""
+    t = env.time()
+    s = {"t": t, "stat": {}, "idle": {}, "rapl": {}, "disk": {}, "net": {},
+         "rc6": {}}
+    for k, v in parse_stat(env.read("/proc/stat")).items():
+        s["stat"][str(k)] = v
+    base = "/sys/devices/system/cpu"
+    online = cpu_list(rd(env, base + "/online"))
+    for n in online:
+        cdir = "%s/cpu%d/cpuidle" % (base, n)
+        for st in env.listdir(cdir):
+            if st.startswith("state"):
+                name = rd(env, "%s/%s/name" % (cdir, st)) or st
+                time_us = rint(env, "%s/%s/time" % (cdir, st)) or 0
+                s["idle"][name] = s["idle"].get(name, 0) + time_us
+    for z in env.listdir("/sys/class/powercap"):
+        if z.startswith("intel-rapl:"):
+            d = "/sys/class/powercap/" + z
+            e = rint(env, d + "/energy_uj")
+            if e is not None:
+                s["rapl"][z] = [rd(env, d + "/name"), e,
+                                rint(env, d + "/max_energy_range_uj")]
+    for line in (env.read("/proc/diskstats") or "").splitlines():
+        f = line.split()
+        if len(f) >= 13:
+            s["disk"][f[2]] = [int(f[5]), int(f[9]), int(f[12])]
+    for nic in inv.get("network", []):
+        d = "/sys/class/net/%s/statistics/" % nic["ifname"]
+        s["net"][nic["ifname"]] = [rint(env, d + "rx_bytes"),
+                                   rint(env, d + "tx_bytes")]
+    for g in inv.get("graphics", []):
+        if not g.get("integrated"):
+            continue
+        card = "/sys/class/drm/" + g["card"]
+        if g["driver"] == "i915":
+            v = rint(env, card + "/gt/gt0/rc6_residency_ms")
+            if v is None:
+                v = rint(env, card + "/power/rc6_residency_ms")
+            s["rc6"][g["card"]] = v
+        elif g["driver"] == "xe":
+            s["rc6"][g["card"]] = rint(env, card + "/device/tile0/gt0/gtidle/idle_residency_ms")
+    return s
+
+
+def rate(new, old, dt):
+    if new is None or old is None or dt <= 0:
+        return None
+    return (new - old) / dt
+
+
+def live(env, inv, cache=True):
+    prev = read_json(LIVE_FILE) if cache else None
+    now = env.time()
+    if prev and prev.get("fingerprint") == inv.get("fingerprint") and \
+            0 <= now - prev["sample"]["t"] < 1.0 and prev.get("result"):
+        return prev["result"]
+    if not prev or not (0 < now - prev["sample"]["t"] < 120) or \
+            prev.get("fingerprint") != inv.get("fingerprint"):
+        old = sample(env, inv)
+        env.sleep(0.3)
+    else:
+        old = prev["sample"]
+    new = sample(env, inv)
+    dt = new["t"] - old["t"]
+    if dt <= 0:
+        dt = 0.3
+    result = {"time": int(new["t"]), "interval": round(dt, 2)}
+    base = "/sys/devices/system/cpu"
+    online = cpu_list(rd(env, base + "/online"))
+    cores = []
+    for n in online:
+        a, b = new["stat"].get(str(n)), old["stat"].get(str(n))
+        busy = None
+        if a and b and a[0] > b[0]:
+            busy = round(100.0 * (1 - (a[1] - b[1]) / float(a[0] - b[0])), 1)
+            busy = max(0.0, min(100.0, busy))
+        cores.append({"cpu": n,
+                      "khz": rint(env, "%s/cpu%d/cpufreq/scaling_cur_freq" % (base, n)),
+                      "busy": busy,
+                      "core_id": rint(env, "%s/cpu%d/topology/core_id" % (base, n)),
+                      "package": rint(env, "%s/cpu%d/topology/physical_package_id" % (base, n))})
+    result["cores"] = cores
+    a, b = new["stat"].get("all"), old["stat"].get("all")
+    result["busy"] = round(100.0 * (1 - (a[1] - b[1]) / float(a[0] - b[0])), 1) \
+        if a and b and a[0] > b[0] else None
+    idle = []
+    total_us = dt * 1e6 * max(1, len(online))
+    for name, t_new in new["idle"].items():
+        t_old = old["idle"].get(name)
+        if t_old is not None:
+            idle.append({"state": name,
+                         "share": round(max(0.0, min(100.0, 100.0 * (t_new - t_old) / total_us)), 1)})
+    result["idle"] = idle
+    power = []
+    for zone, (name, e_new, rng) in sorted(new["rapl"].items()):
+        o = old["rapl"].get(zone)
+        if not o:
+            continue
+        delta = e_new - o[1]
+        if delta < 0 and rng:
+            delta += rng
+        power.append({"zone": zone, "name": name,
+                      "watts": round(delta / dt / 1e6, 2) if delta >= 0 else None})
+    result["power"] = power
+    throttle = {"core": 0, "package": 0}
+    for n in online:
+        d = "%s/cpu%d/thermal_throttle/" % (base, n)
+        throttle["core"] += rint(env, d + "core_throttle_count") or 0
+        throttle["package"] = max(throttle["package"],
+                                  rint(env, d + "package_throttle_count") or 0)
+    result["throttle"] = throttle
+    psi = {}
+    for res in ("cpu", "memory", "io"):
+        text = env.read("/proc/pressure/" + res) or ""
+        m = re.search(r"^some avg10=([\d.]+)", text, re.M)
+        if m:
+            psi[res] = float(m.group(1))
+    result["pressure"] = psi
+    meminfo = {k: dmi_int(v) for k, v in parse_kv(env.read("/proc/meminfo")).items()}
+    result["meminfo"] = {k: meminfo.get(k) for k in (
+        "MemTotal", "MemFree", "MemAvailable", "Buffers", "Cached", "Shmem",
+        "AnonPages", "Slab", "SReclaimable", "SwapTotal", "SwapFree")}
+    arc = {}
+    for line in (env.read("/proc/spl/kstat/zfs/arcstats") or "").splitlines():
+        f = line.split()
+        if len(f) == 3 and f[0] in ("size", "c_max"):
+            arc[f[0]] = int(f[2])
+    result["arc"] = arc or None
+    dmc = (inv.get("memory") or {}).get("devfreq")
+    if dmc:
+        result["dmc_hz"] = rint(env, "/sys/class/devfreq/%s/cur_freq" % dmc["name"])
+    disks = []
+    for disk in inv.get("storage", {}).get("disks", []):
+        a, b = new["disk"].get(disk["name"]), old["disk"].get(disk["name"])
+        if a and b:
+            disks.append({"name": disk["name"],
+                          "read_bps": round(max(0, a[0] - b[0]) * 512 / dt),
+                          "write_bps": round(max(0, a[1] - b[1]) * 512 / dt),
+                          "busy": round(min(100.0, max(0, a[2] - b[2]) / (dt * 10.0)), 1)})
+    result["disks"] = disks
+    nets = []
+    for nic in inv.get("network", []):
+        a, b = new["net"].get(nic["ifname"]), old["net"].get(nic["ifname"])
+        speed = rint(env, "/sys/class/net/%s/speed" % nic["ifname"])
+        item = {"ifname": nic["ifname"],
+                "operstate": rd(env, "/sys/class/net/%s/operstate" % nic["ifname"]),
+                "speed_mbps": speed if speed and speed > 0 else None}
+        if a and b and None not in a and None not in b:
+            item["rx_bps"] = round(max(0, a[0] - b[0]) * 8 / dt)
+            item["tx_bps"] = round(max(0, a[1] - b[1]) * 8 / dt)
+        nets.append(item)
+    result["network"] = nets
+    gpus = []
+    for g in inv.get("graphics", []):
+        if not g.get("integrated"):
+            continue
+        card = "/sys/class/drm/" + g["card"]
+        item = {"card": g["card"]}
+        if g["driver"] == "i915":
+            item["cur_mhz"] = rint(env, card + "/gt_cur_freq_mhz")
+            item["act_mhz"] = rint(env, card + "/gt_act_freq_mhz")
+        elif g["driver"] == "xe":
+            f = card + "/device/tile0/gt0/freq0/"
+            item["cur_mhz"] = rint(env, f + "cur_freq")
+            item["act_mhz"] = rint(env, f + "act_freq")
+        elif g["driver"] == "amdgpu":
+            item["busy"] = rint(env, card + "/device/gpu_busy_percent")
+            for line in (rd(env, card + "/device/pp_dpm_sclk") or "").splitlines():
+                m = re.match(r"^\d+:\s*(\d+)Mhz\s*\*", line)
+                if m:
+                    item["act_mhz"] = int(m.group(1))
+        if g.get("devfreq"):
+            df = "/sys/class/devfreq/" + g["devfreq"]
+            hz = rint(env, df + "/cur_freq")
+            item["act_mhz"] = round(hz / 1e6) if hz else None
+            load = rd(env, df + "/load")
+            m = re.match(r"^(\d+)", load or "")
+            if m:
+                item["busy"] = int(m.group(1))
+        a, b = new["rc6"].get(g["card"]), old["rc6"].get(g["card"])
+        if a is not None and b is not None:
+            item["busy"] = round(max(0.0, min(100.0, 100.0 - 100.0 * (a - b) / (dt * 1000.0))), 1)
+        gpus.append(item)
+    result["graphics"] = gpus
+    result["sensors"] = read_sensors(env, inv)
+    edac = []
+    for mc in (inv.get("memory") or {}).get("edac", []):
+        d = "/sys/devices/system/edac/mc/" + mc["mc"]
+        edac.append({"mc": mc["mc"], "ce": rint(env, d + "/ce_count"),
+                     "ue": rint(env, d + "/ue_count")})
+    result["edac"] = edac
+    if cache:
+        try:
+            write_json(LIVE_FILE, {"fingerprint": inv.get("fingerprint"),
+                                   "sample": new, "result": result})
+        except OSError:
+            pass
+    return result
+
+
+# ---------------------------------------------------------------- findings
+
+def pci_name(dev):
+    return " ".join(x for x in (dev.get("vendor"), dev.get("device")) if x) or dev["addr"]
+
+
+def findings(inv, lv):
+    """Problems worth a line on the Overview, as codes with numbers. The
+    web UI words them."""
+    out = []
+    index = pci_index(inv.get("pci", []))
+    virt = (inv.get("system") or {}).get("virt")
+    if virt:
+        out.append({"code": "virtual", "level": "info", "virt": virt})
+    cards = set()
+    for dev in inv.get("pci", []):
+        cls = dev.get("class_id") or ""
+        if cls.startswith("06") or not dev.get("cur_width") or virt:
+            continue
+        card = dev["addr"].rsplit(".", 1)[0]
+        if dev.get("link_cap_width") and dev["cur_width"] < dev["link_cap_width"] \
+                and card not in cards:
+            cards.add(card)
+            out.append({"code": "pcie_width", "level": "warning",
+                        "pci": dev["addr"], "name": pci_name(dev),
+                        "width": dev["cur_width"], "cap_width": dev["link_cap_width"],
+                        "gen": PCIE_GEN.get(dev["cur_speed"]),
+                        "bandwidth": dev["bandwidth"],
+                        "cap_bandwidth": bandwidth_mbs(dev["cur_speed"], dev["link_cap_width"])})
+    nic_cards = set()
+    for nic in inv.get("network", []):
+        dev = index.get(nic.get("pci") or "")
+        if not dev or not nic.get("max_mbps") or not dev.get("path_bandwidth"):
+            continue
+        ceiling_mbps = dev["path_bandwidth"] * 8
+        ports = nic.get("ports_on_card") or 1
+        if ceiling_mbps < nic["max_mbps"] and nic.get("card") not in nic_cards:
+            nic_cards.add(nic.get("card"))
+            out.append({"code": "nic_pcie", "level": "warning",
+                        "pci": dev["addr"], "name": pci_name(dev),
+                        "ports": ports, "max_mbps": nic["max_mbps"],
+                        "ceiling_mbps": int(ceiling_mbps)})
+    # Several NVMe drives behind one link that is slower than they are.
+    nvme = [d for d in inv.get("pci", []) if d.get("class_id") == "0108"]
+    shared = {}
+    for d in nvme:
+        for hop in pci_chain(index, d["addr"])[1:]:
+            shared.setdefault(hop["addr"], []).append(d)
+    reported = set()
+    for addr, drives in sorted(shared.items(), key=lambda kv: -index[kv[0]]["depth"]):
+        bridge = index[addr]
+        bw = bridge.get("bandwidth")
+        if len(drives) < 2 or not bw:
+            continue
+        key = tuple(sorted(d["addr"] for d in drives))
+        if key in reported:
+            continue
+        need = sum(d.get("max_bandwidth") or 0 for d in drives)
+        if need > bw * 1.1:
+            reported.add(key)
+            out.append({"code": "nvme_shared", "level": "info",
+                        "pci": addr, "drives": len(drives),
+                        "gen": PCIE_GEN.get(bridge["cur_speed"]),
+                        "width": bridge["cur_width"], "bandwidth": bw,
+                        "need": round(need, 1)})
+    for d in nvme:
+        if d.get("max_speed") and d.get("cur_speed") and d["cur_speed"] < d["max_speed"] \
+                and d["link_cap_speed"] and d["link_cap_speed"] < d["max_speed"]:
+            out.append({"code": "nvme_slow_bridge", "level": "info",
+                        "pci": d["addr"], "name": pci_name(d),
+                        "gen": PCIE_GEN.get(d["cur_speed"]),
+                        "max_gen": PCIE_GEN.get(d["max_speed"])})
+    mem = inv.get("memory") or {}
+    spd_parts = [(s.get("part") or "", s) for s in mem.get("spd", [])]
+    slow = {}
+    for m in mem.get("modules", []):
+        if not m.get("size_mb") or not m.get("configured_speed"):
+            continue
+        rated = m.get("speed")
+        part = m.get("part") or ""
+        for p, s in spd_parts:
+            if part and p and (p.startswith(part) or part.startswith(p)) and s.get("speed"):
+                rated = max(rated or 0, s["speed"])
+        if rated and m["configured_speed"] < rated:
+            key = (m["configured_speed"], rated)
+            slow.setdefault(key, []).append(m.get("locator") or "?")
+    for (speed, rated), slots in sorted(slow.items()):
+        out.append({"code": "memory_speed", "level": "info", "speed": speed,
+                    "rated": rated, "modules": len(slots), "slots": slots})
+    for mc in (lv or {}).get("edac", []):
+        if (mc.get("ce") or 0) > 0 or (mc.get("ue") or 0) > 0:
+            out.append({"code": "ecc_errors", "level": "warning",
+                        "mc": mc["mc"], "ce": mc.get("ce") or 0, "ue": mc.get("ue") or 0})
+    th = (lv or {}).get("throttle") or {}
+    if th.get("core") or th.get("package"):
+        out.append({"code": "throttle", "level": "info",
+                    "core": th.get("core"), "package": th.get("package")})
+    for s in (lv or {}).get("sensors", []):
+        if s.get("chip") == "rpi_volt" and s.get("alarm"):
+            out.append({"code": "undervoltage", "level": "warning"})
+        elif s.get("kind") == "temp" and s.get("crit") and s["value"] >= s["crit"]:
+            out.append({"code": "sensor_hot", "level": "warning", "chip": s["chip"],
+                        "label": s.get("label"), "value": s["value"], "crit": s["crit"]})
+    for link in (inv.get("storage") or {}).get("ata_links", []):
+        sp, lim = link.get("speed"), link.get("limit")
+        a, b = dmi_float(sp), dmi_float(lim)
+        if a and b and a < b:
+            disk = next((d["name"] for d in inv["storage"]["disks"]
+                         if d.get("ata_port") == link["port"]), None)
+            if disk:
+                out.append({"code": "sata_slow", "level": "info", "disk": disk,
+                            "speed": sp, "limit": lim})
+    return out
+
+
+# ---------------------------------------------------------------- main
+
+def main(argv):
+    if len(argv) < 2 or argv[1] not in ("get", "record"):
+        sys.stderr.write(__doc__)
+        return 2
+    if argv[1] == "record":
+        env = Recorder()
+        inv = inventory(env, refresh=True, cache=False)
+        lv = live(env, inv, cache=False)
+        if "--live" in argv:
+            env.sleep(1.0)
+            live(env, inv, cache=False)
+        findings(inv, lv)
+        raw = json.dumps(env.data, sort_keys=True).encode()
+        sys.stdout.write(base64.b64encode(gzip.compress(raw, 9)).decode() + "\n")
+        return 0
+    env = Env()
+    parts = [a for a in argv[2:] if not a.startswith("--")] or ["inventory"]
+    inv = inventory(env, refresh="--refresh" in argv)
+    result = {"version": VERSION}
+    lv = None
+    if "live" in parts or "findings" in parts:
+        lv = live(env, inv)
+    if "inventory" in parts:
+        result["inventory"] = inv
+    if "live" in parts:
+        result["live"] = lv
+    if "findings" in parts:
+        result["findings"] = findings(inv, lv)
+    json.dump(result, sys.stdout)
+    sys.stdout.write("\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

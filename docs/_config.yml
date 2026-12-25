@@ -1,0 +1,41 @@
+# GitHub Pages site for openmediavault-hardwareinfo, built from docs/ on
+# main.
+title: openmediavault-hardwareinfo
+description: >-
+  Free OpenMediaVault 8 plugin that shows the hardware of your NAS:
+  processor, memory modules, PCIe links, disks, network, sensors and live
+  clock speeds, with findings such as a card on too few PCIe lanes.
+url: https://nader-eloshaiker.github.io
+baseurl: /openmediavault-hardwareinfo
+lang: en
+# Preview image for links shared on social sites and chat apps.
+image: /images/banner.png
+theme: jekyll-theme-cayman
+plugins:
+  - jekyll-seo-tag
+  - jekyll-sitemap
+  - jekyll-relative-links
+relative_links:
+  enabled: true
+  collections: false
+# Who made the site, for search engines (jekyll-seo-tag).
+author:
+  name: Nader Eloshaiker
+  url: https://github.com/nader-eloshaiker
+social:
+  name: Nader Eloshaiker
+  links:
+    - https://github.com/nader-eloshaiker
+    - https://medium.com/@nader.eloshaiker
+
+defaults:
+  - scope: {path: ""}
+    values: {image: /images/banner.png}
+
+github:
+  is_project_page: true
+  repository_url: https://github.com/nader-eloshaiker/openmediavault-hardwareinfo
+# Maintainer documents, not pages for visitors: they are read on GitHub.
+exclude:
+  - seo-notes.md
+  - design.md

@@ -1,0 +1,27 @@
+version: "1.0"
+type: dashboard-widget
+data:
+  id: 8b6e4a19-3d7c-4f25-a9e1-6c0b2d8f4e73
+  permissions:
+    role:
+      - admin
+  title: _("Integrated graphics busy")
+  description: _("How busy the graphics part of the processor is.")
+  reloadPeriod: 5000
+  type: chart
+  chart:
+    type: gauge
+    maxHeight: "150px"
+    min: 0
+    max: 100
+    displayValue: true
+    request:
+      service: HardwareInfo
+      method: getGauges
+    label:
+      formatter: template
+      formatterConfig: "{% if value == value %}{{ value | tofixed(0) }} %{% else %}No reading{% endif %}"
+    dataConfig:
+      - label: _("Busy")
+        prop: gpu_busy
+        backgroundColor: "#5ac8fa"

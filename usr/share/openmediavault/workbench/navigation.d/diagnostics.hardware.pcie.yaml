@@ -1,0 +1,8 @@
+version: "1.0"
+type: navigation-item
+data:
+  path: "diagnostics.hardware.pcie"
+  position: 50
+  text: _("PCIe")
+  icon: "mdi:expansion-card-variant"
+  url: "/diagnostics/hardware/pcie"

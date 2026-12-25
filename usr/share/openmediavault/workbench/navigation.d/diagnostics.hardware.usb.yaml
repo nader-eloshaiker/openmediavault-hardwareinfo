@@ -1,0 +1,8 @@
+version: "1.0"
+type: navigation-item
+data:
+  path: "diagnostics.hardware.usb"
+  position: 80
+  text: _("USB")
+  icon: "mdi:usb"
+  url: "/diagnostics/hardware/usb"

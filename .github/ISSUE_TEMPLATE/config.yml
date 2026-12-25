@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Forum thread
+    url: https://forum.openmediavault.org/index.php?board/13-plugins/
+    about: Questions and general talk about the plugin.
+  - name: NVIDIA graphics cards
+    url: https://github.com/nader-eloshaiker/openmediavault-nvidiamanagement/issues
+    about: Drivers, clocks and use of NVIDIA cards belong to openmediavault-nvidiamanagement.
+  - name: QNAP fans, LEDs and buttons
+    url: https://github.com/nader-eloshaiker/openmediavault-qnap/issues
+    about: QNAP hardware control belongs to openmediavault-qnap.

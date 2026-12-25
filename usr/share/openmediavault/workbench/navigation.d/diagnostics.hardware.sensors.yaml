@@ -1,0 +1,8 @@
+version: "1.0"
+type: navigation-item
+data:
+  path: "diagnostics.hardware.sensors"
+  position: 90
+  text: _("Sensors")
+  icon: "mdi:thermometer"
+  url: "/diagnostics/hardware/sensors"

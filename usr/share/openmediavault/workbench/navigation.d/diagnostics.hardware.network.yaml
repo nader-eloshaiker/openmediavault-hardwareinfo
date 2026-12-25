@@ -1,0 +1,8 @@
+version: "1.0"
+type: navigation-item
+data:
+  path: "diagnostics.hardware.network"
+  position: 70
+  text: _("Network")
+  icon: "mdi:ethernet"
+  url: "/diagnostics/hardware/network"

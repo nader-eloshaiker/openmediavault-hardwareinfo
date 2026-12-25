@@ -1,0 +1,95 @@
+"""Runs the PHP RPC service against every fixture, in a php:8.4-cli
+container (Debian 13 ships PHP 8.4). Skipped when Docker is missing, so
+`make test` works on a build host without it; `make test-php` requires it.
+"""
+
+import glob
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from test_hardwareinfo import FIXTURES, ROOT, hw, run
+
+IMAGE = os.environ.get("PHP_IMAGE", "php:8.4-cli")
+REQUIRE = os.environ.get("REQUIRE_PHP") == "1"
+
+
+def docker_ok():
+    if shutil.which("docker") is None:
+        return False
+    return subprocess.run(["docker", "info"], stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL).returncode == 0
+
+
+def rpc(name):
+    inv, lv, found = run(name)
+    data = {"version": 1, "inventory": inv, "live": lv, "findings": found}
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "current.json"), "w") as f:
+            json.dump(data, f)
+        script = ("printf '#!/bin/sh\\ncat /data/current.json\\n' > /usr/sbin/hardwareinfo"
+                  " && chmod 755 /usr/sbin/hardwareinfo"
+                  " && php -d display_errors=stderr /src/tests/php/harness.php")
+        proc = subprocess.run(
+            ["docker", "run", "--rm", "-v", ROOT + ":/src:ro", "-v", tmp + ":/data:ro",
+             IMAGE, "sh", "-c", script],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+    if proc.returncode != 0:
+        raise AssertionError(proc.stderr.decode() + proc.stdout.decode()[-2000:])
+    return json.loads(proc.stdout.decode())
+
+
+def cells(rows):
+    for row in rows:
+        for value in row.values():
+            if isinstance(value, dict):
+                yield value
+
+
+@unittest.skipUnless(REQUIRE or docker_ok(), "Docker is not available")
+class Rpc(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        cls.results = {}
+        for path in sorted(glob.glob(FIXTURES + "/*.json")):
+            name = os.path.basename(path)[:-5]
+            cls.results[name] = rpc(name)
+
+    def test_every_method_answers(self):
+        for name, out in self.results.items():
+            with self.subTest(name):
+                self.assertTrue(out["role_checked"])
+                plain = out["plain"]
+                for method, rows in plain.items():
+                    if method in ("getGauges", "getSettings", "getReport"):
+                        continue
+                    self.assertIsInstance(rows, list, method)
+                for cell in cells([r for m in plain.values() if isinstance(m, list) for r in m]):
+                    self.assertIn(cell["type"], ("text", "progressBar"))
+                    if cell["type"] == "progressBar":
+                        self.assertTrue(0 <= cell["value"] <= 100)
+                self.assertTrue(plain["getOverview"])
+                self.assertTrue(plain["getFindings"])
+                self.assertIn("Hardware report", plain["getReport"])
+
+    def test_report_has_no_private_data(self):
+        for name, out in self.results.items():
+            for variant in ("plain", "serials"):
+                report = out[variant]["getReport"]
+                self.assertNotRegex(report, r"\b([0-9a-f]{2}:){5}[0-9a-f]{2}\b")
+                self.assertNotIn("serial ", report.lower().replace("serial port", ""))
+
+    def test_qemu(self):
+        out = self.results["qemu-arm64"]["plain"]
+        texts = json.dumps(out["getFindings"])
+        self.assertIn("virtual machine", texts)
+        sensors = out["getSensors"]
+        self.assertIn("virtual machine has no sensors", json.dumps(sensors))
+
+
+if __name__ == "__main__":
+    unittest.main()
