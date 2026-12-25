@@ -1,0 +1,7 @@
+# openmediavault-hardwareinfo updates, so new versions of the plugin show
+# up in System > Update Management.
+# https://github.com/nader-eloshaiker/openmediavault-hardwareinfo
+Types: deb
+URIs: https://nader-eloshaiker.github.io/openmediavault-hardwareinfo/apt/
+Suites: ./
+Signed-By: /usr/share/keyrings/omv-hardwareinfo.asc

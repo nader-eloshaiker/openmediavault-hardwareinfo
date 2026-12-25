@@ -31,7 +31,7 @@ jobs:
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends \
             git ca-certificates build-essential debhelper fakeroot lintian \
-            python3 python3-yaml php-cli >/dev/null
+            python3 python3-yaml php-cli shellcheck >/dev/null
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,6 +80,8 @@ jobs:
             [ -e "$f" ] || continue
             sh -n "$f" && echo "$f ok"
           done
+          # The install script runs under bash, piped from wget.
+          bash -n docs/install && shellcheck docs/install && echo "docs/install ok"
 
       - name: Build .deb
         run: |
@@ -91,7 +93,7 @@ jobs:
             if [ "$PRERELEASE" = true ]; then
               echo "**Beta.** Tested on two x86-64 NAS models only, and on no Arm board. The plugin only reads: it changes no hardware setting, loads no driver and wakes no disk. If a page shows your hardware wrongly, please [report it](https://github.com/nader-eloshaiker/openmediavault-hardwareinfo/issues/new?template=hardware.yml)."
               echo
-              echo "To install, download the .deb below and upload it in **System › Plugins**. See the [README](https://github.com/nader-eloshaiker/openmediavault-hardwareinfo#install)."
+              echo "To install, see the [website](https://nader-eloshaiker.github.io/openmediavault-hardwareinfo/#install). Installed boxes get this version in **System › Update Management**."
               echo
             fi
             awk 'NR > 2 && /^ -- / { exit } NR > 2 { sub(/^  /, ""); print }' debian/changelog
@@ -124,6 +126,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # Starts the Pages workflow, which rebuilds the apt repository.
+      actions: write
       # Build provenance: lets anyone check that the .deb was built here,
       # from this tag (gh attestation verify).
       id-token: write
@@ -154,3 +158,12 @@ jobs:
           gh release create "$GITHUB_REF_NAME" dist/*.deb dist/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --verify-tag $flag \
             --title "$title" --notes-file dist/release-notes.md
+
+      # Rebuild the apt repository (and the website) from this run's
+      # packages, so CI never downloads the release assets. Deploy from
+      # main: a Pages deployment from a tag can report success and never
+      # go live.
+      - name: Update the apt repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main -f release_run="$GITHUB_RUN_ID"

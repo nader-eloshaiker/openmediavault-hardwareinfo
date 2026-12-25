@@ -33,18 +33,19 @@ Serials and MAC addresses are hidden unless you turn them on in **Settings**. Th
 
 ## Install
 
-The beta is not in OMV-Extras yet. Install it from the release file:
+The beta is not in OMV-Extras yet. Log in to the NAS as root (at its keyboard, or with `ssh root@NAS_ADDRESS`) and run:
 
-1. Download `openmediavault-hardwareinfo_<version>_all.deb` from the [releases page](https://github.com/nader-eloshaiker/openmediavault-hardwareinfo/releases).
-2. In the OMV web interface, open **System › Plugins** and click **Upload**.
-3. Choose the file. Then select **openmediavault-hardwareinfo** in the list and click **Install**.
-4. Reload the OMV web interface in your browser, and open **Diagnostics › Hardware**.
+```sh
+wget -O - https://nader-eloshaiker.github.io/openmediavault-hardwareinfo/install | bash
+```
 
-To update, upload the new `.deb` in the same way. To remove the plugin, uninstall it in **System › Plugins**.
+Then reload the OMV web interface in your browser, and open **Diagnostics › Hardware**.
+
+The script adds the plugin's signed package repository and installs the plugin from it, so new versions show up in **System › Update Management**. The repository is pinned: apt takes only this plugin from it, never another package. The script sends nothing anywhere. To remove the plugin, select it in **System › Plugins** and click **Remove**.
 
 The plugin needs OpenMediaVault 8. It also installs `pciutils`, `usbutils`, `ethtool` and `dmidecode` from Debian, if they are not there.
 
-To check the download, also get `SHA256SUMS` from the release, and run `sha256sum -c --ignore-missing SHA256SUMS` in the same folder. With the GitHub CLI, `gh attestation verify openmediavault-hardwareinfo_<version>_all.deb --repo nader-eloshaiker/openmediavault-hardwareinfo` also checks that this repository's release workflow built the file.
+To install by hand instead, download the `.deb` from the [releases page](https://github.com/nader-eloshaiker/openmediavault-hardwareinfo/releases) and run `apt install ./openmediavault-hardwareinfo_<version>_all.deb` as root; the package adds the same repository. To check the download, also get `SHA256SUMS` from the release, and run `sha256sum -c --ignore-missing SHA256SUMS` in the same folder. With the GitHub CLI, `gh attestation verify openmediavault-hardwareinfo_<version>_all.deb --repo nader-eloshaiker/openmediavault-hardwareinfo` also checks that this repository's release workflow built the file.
 
 ## Report wrong hardware
 

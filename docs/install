@@ -1,0 +1,90 @@
+#!/bin/bash
+#
+# Installs openmediavault-hardwareinfo, the OpenMediaVault plugin that
+# shows the hardware of the server under Diagnostics > Hardware. Run it on
+# the NAS as root:
+#
+#   wget -O - https://nader-eloshaiker.github.io/openmediavault-hardwareinfo/install | bash
+#
+# It adds the plugin's signed package repository, so new versions show up
+# in System > Update Management, and installs the plugin from it. The
+# repository is pinned: apt takes only this plugin from it, never any
+# other package. Running it again is safe. Nothing is counted or sent.
+#
+# The plugin only reads: it changes no hardware setting, loads no driver
+# and never sends a command to a disk.
+#
+# https://github.com/nader-eloshaiker/openmediavault-hardwareinfo
+
+# Everything runs from main() at the bottom, so bash reads the whole file
+# before doing anything: a cut-off download can't run half a script.
+
+SITE="https://nader-eloshaiker.github.io/openmediavault-hardwareinfo"
+REPO="$SITE/apt/"
+PACKAGE="openmediavault-hardwareinfo"
+SOURCES="/etc/apt/sources.list.d/omv-hardwareinfo.sources"
+PIN="/etc/apt/preferences.d/omv-hardwareinfo.pref"
+KEYRING="/usr/share/keyrings/omv-hardwareinfo.asc"
+ISSUES="https://github.com/nader-eloshaiker/openmediavault-hardwareinfo/issues"
+
+say()  { printf '\n==> %s\n' "$*"; }
+die()  { printf '\nError: %s\n' "$*" >&2; exit 1; }
+
+# Nothing may read the keyboard: when piped into bash, standard input is
+# the rest of this script.
+apt_get() {
+    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 "$@" < /dev/null
+}
+
+fetch() {
+    # fetch URL FILE: download to a temporary file, then move it into
+    # place, so a failed download never leaves half a file behind.
+    local tmp
+    tmp="$(mktemp)" || die "Could not create a temporary file."
+    if ! wget -q -O "$tmp" "$1" < /dev/null; then
+        rm -f "$tmp"
+        die "Could not download $1. Check the NAS's internet connection."
+    fi
+    install -m 0644 "$tmp" "$2"
+    rm -f "$tmp"
+}
+
+main() {
+    [ "$(id -u)" -eq 0 ] || die "Run this as root (for example: sudo bash)."
+
+    local omv
+    omv="$(dpkg-query -W -f='${Version}' openmediavault 2>/dev/null)" ||
+        die "OpenMediaVault is not installed on this machine."
+    case "$omv" in
+        8.*) ;;
+        *) die "This plugin needs OpenMediaVault 8 (this machine has $omv)." ;;
+    esac
+    command -v wget > /dev/null || die "wget is missing: run 'apt-get install wget' first."
+
+    # The package ships these same files. Put them in place first, so apt
+    # can fetch the plugin, and never sees two entries for one repository.
+    say "Adding the plugin's package repository"
+    mkdir -p "$(dirname "$KEYRING")"
+    fetch "${REPO}omv-hardwareinfo.asc" "$KEYRING"
+    fetch "${REPO}omv-hardwareinfo.sources" "$SOURCES"
+    fetch "${REPO}omv-hardwareinfo.pref" "$PIN"
+
+    say "Reading the package lists"
+    apt_get update -q || die "apt-get update failed. See the messages above."
+
+    say "Installing $PACKAGE"
+    apt_get install -y -q -o DPkg::Options::=--force-confold "$PACKAGE" ||
+        die "The install failed. See the messages above, and report it at $ISSUES"
+
+    say "Done: $PACKAGE $(dpkg-query -W -f='${Version}' "$PACKAGE")"
+    cat <<EOF
+
+Reload the OpenMediaVault web interface in your browser, and open
+Diagnostics > Hardware. New versions show up in System > Update Management.
+
+This is a beta. If a page shows your hardware wrongly, open the Report
+page, copy it, and paste it into a new issue: $ISSUES
+EOF
+}
+
+main "$@"

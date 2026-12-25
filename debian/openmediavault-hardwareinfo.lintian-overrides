@@ -1,2 +1,9 @@
 # Plugin-Section is read by the openmediavault plugin manager.
 openmediavault-hardwareinfo: unknown-field Plugin-Section
+# Deliberate: the plugin brings its own signed apt repository so updates
+# appear in OMV's Update Management (docs/releasing.md).
+openmediavault-hardwareinfo: package-installs-apt-sources [etc/apt/sources.list.d/omv-hardwareinfo.sources]
+# The pin limits the plugin's own repository (above) to the plugin itself,
+# so it can never replace Debian or openmediavault packages. It changes no
+# other repository's priorities.
+openmediavault-hardwareinfo: package-installs-apt-preferences [etc/apt/preferences.d/omv-hardwareinfo.pref]

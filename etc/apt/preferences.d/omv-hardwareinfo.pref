@@ -1,0 +1,11 @@
+# openmediavault-hardwareinfo: its package repository (etc/apt/sources.list.d/
+# omv-hardwareinfo.sources) may only supply the plugin itself. Everything
+# else it could offer, at any version, is never installed, so a compromised
+# repository or signing key cannot replace Debian or openmediavault packages.
+Package: openmediavault-hardwareinfo
+Pin: release o=openmediavault-hardwareinfo
+Pin-Priority: 500
+
+Package: *
+Pin: release o=openmediavault-hardwareinfo
+Pin-Priority: -1
