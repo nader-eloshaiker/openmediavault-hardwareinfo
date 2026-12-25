@@ -1,8 +1,8 @@
 # Reporting hardware that the plugin shows wrongly
 
 The plugin is a beta. It was tested on two x86-64 NAS models (an AMD Ryzen
-and an Intel Celeron machine) and on an Arm virtual machine, but on no real
-Arm board. Hardware differs a lot: boards report their memory slots in
+and an Intel Celeron machine) and on an Arm virtual machine, and forum
+testers have tried a few Arm boards since. Hardware differs a lot: boards report their memory slots in
 different ways, sensors have different names, and Arm boards describe
 their devices in a device tree instead of a BIOS table. If a page shows
 something wrong on your machine, a report is the fastest way to fix it.

@@ -90,6 +90,26 @@ class Rpc(unittest.TestCase):
         sensors = out["getSensors"]
         self.assertIn("virtual machine has no sensors", json.dumps(sensors))
 
+    def test_arm_boards(self):
+        rk = self.results["synthetic-rk3588"]["plain"]
+        overview = json.dumps(rk["getOverview"])
+        self.assertIn("Rockchip RK3588 (4 x Cortex-A55 + 4 x Cortex-A76)", overview)
+        self.assertNotIn("Legacy BIOS", overview)
+        self.assertIn("U-Boot 2017.09", overview)
+        self.assertNotIn("OVMF", overview)
+        self.assertIn("Mali-G610", overview)
+        self.assertNotIn("display-subsystem", overview)
+        self.assertIn("AI accelerator", overview)
+        self.assertIn("8 GiB on the board", overview)
+        hc4 = self.results["synthetic-odroid-hc4-armhf"]["plain"]
+        overview = json.dumps(hc4["getOverview"])
+        self.assertIn("Boot loader with device tree", overview)
+        self.assertNotIn("ARMv8 Processor", overview)
+        modules = hc4["getMemoryModules"]
+        self.assertEqual(len(modules), 1)
+        self.assertIn("Soldered", modules[0]["slot"])
+        self.assertIn("Memory temperature (ddr_thermal)", json.dumps(hc4["getMemoryLive"]))
+
 
 if __name__ == "__main__":
     unittest.main()

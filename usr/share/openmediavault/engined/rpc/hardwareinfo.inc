@@ -111,7 +111,7 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 		$sys = $inv['system'] ?? [];
 		$rows = [];
 		$this->add($rows, gettext("This plugin"), gettext("Status"),
-			gettext("Beta. Tested on two x86-64 NAS models only, and on no Arm board. If a page shows your hardware wrongly, or leaves something out, follow the steps at the top of the Report page."));
+			gettext("Beta, tested on only a few machines so far. If a page shows your hardware wrongly, or leaves something out, follow the steps at the top of the Report page."));
 		$g = gettext("Machine");
 		$this->add($rows, $g, gettext("Model"), $this->machineName($inv));
 		if (!empty($sys['virt'])) {
@@ -122,12 +122,21 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 		$this->add($rows, $g, gettext("Processor"), $this->cpuSummary($inv));
 		$this->add($rows, $g, gettext("Memory"), $this->memorySummary($inv));
 		$gpus = array_filter($inv['graphics'] ?? [], function($gpu) {
-			return !empty($gpu['integrated']) && empty($gpu['display_only']);
+			return !empty($gpu['integrated']) && empty($gpu['display_only']) &&
+				($gpu['kind'] ?? "gpu") === "gpu";
 		});
 		$this->add($rows, $g, gettext("Integrated graphics"), empty($gpus) ?
 			gettext("None") : implode(", ", array_map(function($gpu) {
 				return $gpu['name'] ?? $gpu['card'];
 			}, $gpus)));
+		$npus = array_filter($inv['graphics'] ?? [], function($gpu) {
+			return ($gpu['kind'] ?? "") === "npu";
+		});
+		if (!empty($npus)) {
+			$this->add($rows, $g, gettext("AI accelerator"), implode(", ", array_map(function($gpu) {
+				return $gpu['name'] ?? $gpu['card'];
+			}, $npus)));
+		}
 		$cards = array_filter($inv['graphics'] ?? [], function($gpu) {
 			return empty($gpu['integrated']);
 		});
@@ -443,6 +452,11 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 		$installed = array_sum(array_column($used, 'size_mb'));
 		if ($installed > 0) {
 			$this->add($rows, $g, gettext("Installed"), $this->mib($installed));
+		} elseif (!empty($mem['dt_bytes'])) {
+			$this->add($rows, $g, gettext("Installed"), $this->mib($mem['dt_bytes'] / 1048576));
+		}
+		if ($this->solderedMemory($inv)) {
+			$this->add($rows, $g, gettext("Modules"), gettext("Soldered on the board. Boards like this have no SMBIOS table, so the type, speed and maker of the memory can't be read. The board's specification lists them."));
 		}
 		if (!empty($mem['total_kb'])) {
 			$this->add($rows, $g, gettext("Usable by the system"), $this->mib($mem['total_kb'] / 1024));
@@ -543,6 +557,13 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 				}
 			}
 			$rows[] = $this->moduleRow($m, $spd, $serials);
+		}
+		if (empty($mem['modules']) && empty($spds) && $this->solderedMemory($inv)) {
+			$size = $mem['dt_bytes'] ?? (($mem['total_kb'] ?? 0) * 1024);
+			$rows[] = ["slot" => gettext("Soldered on the board"),
+				"size" => $size > 0 ? $this->mib($size / 1048576) : "",
+				"type" => "", "speed" => "", "rated" => "", "maker" => "", "part" => "",
+				"details" => gettext("This board has no SMBIOS table, so the type, speed and maker can't be read. See the board's specification.")];
 		}
 		foreach ($spds as $i => $s) {
 			if (!in_array($i, $usedSpd) && empty($mem['modules'])) {
@@ -651,7 +672,9 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 		}
 		foreach ($live['sensors'] ?? [] as $s) {
 			if (($s['group'] ?? "") === "memory" && $s['kind'] === "temp") {
-				$rows[] = $this->reading(sprintf(gettext("Module temperature (%s)"), $s['device'] ?? $s['chip']),
+				$rows[] = $this->reading(sprintf(in_array($s['chip'], ["jc42", "spd5118"]) ?
+					gettext("Module temperature (%s)") : gettext("Memory temperature (%s)"),
+					$s['device'] ?? $s['chip']),
 					NULL, $this->celsius($s['value']));
 			}
 		}
@@ -693,18 +716,34 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 				$rows[] = $this->gpuRow($name, gettext("Kind"), $text);
 				continue;
 			}
+			if (($gpu['kind'] ?? "") === "npu") {
+				$rows[] = $this->gpuRow($name, gettext("Kind"),
+					gettext("Neural processing unit for AI programs, not graphics"));
+				$rows[] = $this->gpuRow($name, gettext("Driver"), $gpu['driver'] ?? "");
+				continue;
+			}
 			if (!empty($gpu['display_only'])) {
 				$rows[] = $this->gpuRow($name, gettext("Kind"),
 					gettext("Display controller (no 3D or video engine)"));
 				continue;
 			}
-			$rows[] = $this->gpuRow($name, gettext("Kind"), gettext("Integrated in the processor"));
+			$soc = empty($gpu['pci']);
+			$rows[] = $this->gpuRow($name, gettext("Kind"), $soc ?
+				gettext("Part of the system on chip") : gettext("Integrated in the processor"));
 			$rows[] = $this->gpuRow($name, gettext("Driver"), $gpu['driver'] ?? "");
-			$rows[] = $this->gpuRow($name, gettext("Render device"), !empty($gpu['render']) ?
-				sprintf(gettext("/dev/dri/%s (programs such as Jellyfin or Plex can use it for video)"), $gpu['render']) :
-				gettext("None"));
+			if (!empty($gpu['device'])) {
+				$rows[] = $this->gpuRow($name, gettext("Device"), sprintf(
+					gettext("%s (the vendor's own Mali driver)"), $gpu['device']));
+			} else {
+				$rows[] = $this->gpuRow($name, gettext("Render device"), !empty($gpu['render']) ?
+					sprintf(gettext("/dev/dri/%s (programs such as Jellyfin or Plex can use it for video)"), $gpu['render']) :
+					gettext("None"));
+			}
 			$codecs = $gpu['codecs'] ?? NULL;
-			if (is_array($codecs)) {
+			if ($soc && !is_array($codecs)) {
+				$rows[] = $this->gpuRow($name, gettext("Video codecs"),
+					gettext("Not checked. On a system on chip, video is done by a separate video engine."));
+			} elseif (is_array($codecs)) {
 				$rows[] = $this->gpuRow($name, gettext("Video decoding"), implode(", ", $codecs['decode'] ?? []) ?: gettext("None"));
 				$rows[] = $this->gpuRow($name, gettext("Video encoding"), implode(", ", $codecs['encode'] ?? []) ?: gettext("None"));
 			} else {
@@ -1214,6 +1253,7 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 		if (!empty($s['dt_compatible'])) {
 			$this->add($rows, $g, gettext("Compatible with"), implode(", ", $s['dt_compatible']));
 		}
+		$this->add($rows, $g, gettext("System on chip"), $s['soc'] ?? NULL);
 		$this->add($rows, $g, gettext("Virtualization"), !empty($s['virt']) ?
 			sprintf(gettext("Virtual machine (%s)"), $s['virt']) : gettext("Real hardware"));
 		$g = gettext("Firmware");
@@ -1223,7 +1263,8 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 		$this->add($rows, $g, gettext("Revision"), $s['bios_revision'] ?? NULL);
 		$this->add($rows, $g, gettext("Embedded controller"), $s['firmware_revision'] ?? NULL);
 		$this->add($rows, $g, gettext("SMBIOS version"), $s['smbios'] ?? NULL);
-		$this->add($rows, $g, gettext("Boot mode"), !empty($s['uefi']) ? "UEFI" : gettext("Legacy (BIOS)"));
+		$this->add($rows, $g, gettext("Boot mode"), $this->bootText($s));
+		$this->add($rows, $g, gettext("Boot loader"), !empty($s['uboot']) ? "U-Boot " . $s['uboot'] : NULL);
 		if (!empty($s['uefi'])) {
 			$this->add($rows, $g, gettext("Secure Boot"), ($s['secure_boot'] ?? NULL) === NULL ?
 				gettext("Unknown") : ($s['secure_boot'] ? gettext("On") : gettext("Off")));
@@ -1536,7 +1577,12 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 			return !empty($m['size_mb']);
 		});
 		if (empty($used)) {
-			return !empty($mem['total_kb']) ? $this->mib($mem['total_kb'] / 1024) : NULL;
+			$usable = !empty($mem['total_kb']) ? $this->mib($mem['total_kb'] / 1024) : NULL;
+			if (!empty($mem['dt_bytes']) && $usable !== NULL) {
+				return sprintf(gettext("%s on the board, %s usable"),
+					$this->mib($mem['dt_bytes'] / 1048576), $usable);
+			}
+			return $usable;
 		}
 		$types = array_unique(array_filter(array_column($used, 'type')));
 		$speeds = array_unique(array_filter(array_column($used, 'configured_speed')));
@@ -1582,8 +1628,38 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 		$text = implode(" ", $parts);
 		$mode = !empty($s['uefi']) ? "UEFI" . (($s['secure_boot'] ?? NULL) === TRUE ?
 			", " . gettext("Secure Boot on") : (($s['secure_boot'] ?? NULL) === FALSE ?
-			", " . gettext("Secure Boot off") : "")) : gettext("Legacy BIOS boot");
+			", " . gettext("Secure Boot off") : "")) : $this->bootText($s);
 		return trim($text . ($text !== "" ? ", " : "") . $mode);
+	}
+
+	/**
+	 * How the machine started. Arm boards without UEFI start from a boot
+	 * loader (mostly U-Boot) with a device tree: there is no BIOS.
+	 */
+	private function bootText($s)
+	{
+		if (!empty($s['uefi'])) {
+			return "UEFI";
+		}
+		$boot = $s['boot'] ?? (!empty($s['dt_model']) || !empty($s['dt_compatible']) ?
+			"devicetree" : "bios");
+		if ($boot === "devicetree") {
+			return !empty($s['uboot']) ? sprintf(gettext("U-Boot %s, device tree"), $s['uboot']) :
+				gettext("Boot loader with device tree (no BIOS or UEFI)");
+		}
+		return gettext("Legacy BIOS boot");
+	}
+
+	/**
+	 * Memory soldered on a board without SMBIOS: nothing tells its type,
+	 * speed or maker.
+	 */
+	private function solderedMemory($inv)
+	{
+		$mem = $inv['memory'] ?? [];
+		$s = $inv['system'] ?? [];
+		$dt = ($s['boot'] ?? "") === "devicetree" || (empty($s['uefi']) && !empty($s['dt_model']));
+		return $dt && empty($mem['modules']) && empty($mem['spd']);
 	}
 
 	private function controllerName($inv, $c)

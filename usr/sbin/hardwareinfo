@@ -564,6 +564,58 @@ ARM_PARTS = {
 ARM_IMPLEMENTERS = {0x41: "Arm", 0x42: "Broadcom", 0x48: "HiSilicon",
                     0x4e: "NVIDIA", 0x51: "Qualcomm", 0x61: "Apple",
                     0xc0: "Ampere"}
+# Device tree "compatible" strings of SoCs whose name is not in the string.
+SOC_NAMES = {
+    "amlogic,meson-gxbb": "Amlogic S905", "amlogic,meson-gxl": "Amlogic S905X/S905D/S805X",
+    "amlogic,meson-gxm": "Amlogic S912", "amlogic,g12a": "Amlogic S905X2/S905D2/S905Y2",
+    "amlogic,g12b": "Amlogic S922X/A311D", "amlogic,sm1": "Amlogic S905X3/S905D3/S905Y3",
+    "allwinner,sun50i-a64": "Allwinner A64", "allwinner,sun50i-h5": "Allwinner H5",
+    "allwinner,sun50i-h6": "Allwinner H6", "allwinner,sun50i-h616": "Allwinner H616",
+    "allwinner,sun50i-h618": "Allwinner H618", "allwinner,sun8i-h3": "Allwinner H3",
+}
+
+
+def soc_name(compatible):
+    """The SoC from a device tree compatible list, or None."""
+    for c in compatible or []:
+        if c in SOC_NAMES:
+            return SOC_NAMES[c]
+        m = re.match(r"^rockchip,(rk\d{4}[a-z]?)$", c)
+        if m:
+            return "Rockchip " + m.group(1).upper()
+        m = re.match(r"^brcm,(bcm\d{4})$", c)
+        if m:
+            return "Broadcom " + m.group(1).upper()
+    return None
+
+
+def dt_compatible(env):
+    raw = env.read("/sys/firmware/devicetree/base/compatible")
+    return [c for c in (raw or "").split("\x00") if c]
+
+
+def cpuinfo_parts(text):
+    """{cpu number: (implementer, part)} from /proc/cpuinfo on Arm, for
+    kernels without the ID registers in sysfs (32-bit kernels)."""
+    parts, cpu, impl = {}, None, None
+    for line in (text or "").splitlines():
+        key, _, value = line.partition(":")
+        key, value = key.strip(), value.strip()
+        try:
+            if key == "processor":
+                cpu, impl = int(value), None
+            elif key == "CPU implementer":
+                impl = int(value, 16)
+            elif key == "CPU part" and cpu is not None and impl is not None:
+                parts[cpu] = (impl, int(value, 16))
+        except ValueError:
+            continue
+    return parts
+
+
+# A kernel string that says nothing about the core, such as the one a
+# 32-bit Arm kernel gives: "ARMv8 Processor rev 0 (v8l)".
+GENERIC_ARM_MODEL = re.compile(r"^ARMv\d+\S* Processor\b", re.I)
 FEATURES = [
     # (flag in /proc/cpuinfo, name shown)
     ("vmx", "VT-x"), ("svm", "AMD-V"), ("aes", "AES"), ("sha_ni", "SHA"),
@@ -622,23 +674,37 @@ def collect_cpu(env, dmi_records):
         "features": [name for flag, name in FEATURES if flag in flags],
         "flags_count": len(flags),
     }
-    # Arm: the core types from the ID registers, grouped.
+    # Arm: the core types from the ID registers (or /proc/cpuinfo on a
+    # 32-bit kernel), grouped.
     types = {}
+    fallback = cpuinfo_parts(cpuinfo)
     for n in online:
         midr = rint(env, "%s/cpu%d/regs/identification/midr_el1" % (base, n), 16)
-        if midr is None:
+        if midr is not None:
+            impl, part = (midr >> 24) & 0xff, (midr >> 4) & 0xfff
+        elif n in fallback:
+            impl, part = fallback[n]
+        else:
             continue
-        impl, part = (midr >> 24) & 0xff, (midr >> 4) & 0xfff
         name = ARM_PARTS.get(part) if impl == 0x41 else None
         name = name or "%s 0x%03x" % (ARM_IMPLEMENTERS.get(impl, "0x%02x" % impl),
                                      part)
         types.setdefault(name, []).append(n)
     cpu["core_types"] = [{"name": k, "cpus": v} for k, v in types.items()]
-    if not cpu["model"] and types:
+    cpu["soc"] = soc_name(dt_compatible(env))
+    if types and not cpu["arch"].startswith("x86"):
+        # lscpu names only the first cluster ("Cortex-A55" on an RK3588
+        # with 4 x A76 + 4 x A55), and a 32-bit kernel names no core at
+        # all, so the core types win when they are known.
         known = all(k in ARM_PARTS.values() for k in types)
-        cpu["model"] = " + ".join("%d x %s" % (len(v), k)
-                                  for k, v in types.items()) \
-            if known or not cpu["bios_model"] else cpu["bios_model"]
+        grouped = " + ".join("%d x %s" % (len(v), k) for k, v in types.items())
+        generic = not cpu["model"] or GENERIC_ARM_MODEL.match(cpu["model"])
+        if known and (generic or len(types) > 1):
+            cpu["model"] = grouped
+        elif generic:
+            cpu["model"] = cpu["bios_model"] or grouped
+        if cpu["soc"] and cpu["model"] and cpu["soc"] not in cpu["model"]:
+            cpu["model"] = "%s (%s)" % (cpu["soc"], cpu["model"])
     hybrid = {}
     for pmu, kind in (("cpu_core", "performance"), ("cpu_atom", "efficiency")):
         cpus = cpu_list(rd(env, "/sys/devices/%s/cpus" % pmu))
@@ -911,7 +977,32 @@ def collect_memory(env, dmi_records):
             break
     mem["devfreq"] = {"name": os.path.basename(dmc),
                       "max_hz": rint(env, dmc + "/max_freq")} if dmc else None
+    mem["dt_bytes"] = dt_memory_bytes(env)
     return mem
+
+
+def dt_memory_bytes(env):
+    """Installed memory from the device tree's memory nodes (the boot
+    loader fills them in), for boards without SMBIOS. None if absent."""
+    base = "/sys/firmware/devicetree/base"
+    cells = env.read(base + "/#address-cells", binary=True)
+    sizes = env.read(base + "/#size-cells", binary=True)
+    acells = int.from_bytes(cells, "big") if cells and len(cells) == 4 else 2
+    scells = int.from_bytes(sizes, "big") if sizes and len(sizes) == 4 else 1
+    step = 4 * (acells + scells)
+    total = 0
+    for node in env.listdir(base):
+        if not (node == "memory" or node.startswith("memory@")):
+            continue
+        if (clean(env.read("%s/%s/device_type" % (base, node))) or "memory") != "memory":
+            continue
+        status = clean(env.read("%s/%s/status" % (base, node)))
+        if status and status not in ("okay", "ok"):
+            continue
+        reg = env.read("%s/%s/reg" % (base, node), binary=True) or b""
+        for i in range(0, len(reg) - step + 1, step):
+            total += int.from_bytes(reg[i + 4 * acells:i + step], "big")
+    return total or None
 
 
 # ---------------------------------------------------------------- graphics
@@ -926,6 +1017,43 @@ def is_integrated(dev, index):
         name = (parent or {}).get("device") or ""
         return "internal" in name.lower()
     return False
+
+
+# SoC graphics, from the device tree. Display controllers only scan out
+# a picture; the GPU of the same SoC is a separate device.
+DISPLAY_DRIVERS = ("vc4", "rockchip-drm", "sun4i-drm", "meson-drm", "imx-drm",
+                   "tidss", "mxsfb")
+GPU_FAMILIES = [
+    ("arm,mali-utgard", "Arm Mali (Utgard)"), ("arm,mali-midgard", "Arm Mali (Midgard)"),
+    ("arm,mali-t", "Arm Mali (Midgard)"), ("arm,mali-bifrost", "Arm Mali (Bifrost)"),
+    ("arm,mali-valhall", "Arm Mali (Valhall)"), ("arm,mali", "Arm Mali"),
+    ("brcm,2711-v3d", "Broadcom VideoCore VI"), ("brcm,2712-v3d", "Broadcom VideoCore VII"),
+    ("brcm,", "Broadcom VideoCore"), ("vivante,gc", "Vivante GPU"),
+    ("img,", "Imagination PowerVR"),
+]
+
+
+def soc_graphics_kind(driver, compatible, node):
+    """"npu", "display" or "gpu" for a graphics device that is not on PCI."""
+    joined = " ".join(compatible)
+    if "npu" in joined or (node or "").startswith("npu") or driver in ("rknpu", "rocket"):
+        return "npu"
+    if driver in DISPLAY_DRIVERS or node == "display-subsystem":
+        return "display"
+    return "gpu"
+
+
+def soc_gpu_name(env, devpath, compatible, node):
+    """Mali-G610 where the vendor driver says it, else the GPU family."""
+    info = clean(rd(env, devpath + "/gpuinfo"))
+    m = re.match(r"^(Mali-[A-Z]?\d+)", info or "")
+    if m:
+        return m.group(1)
+    for c in compatible:
+        for prefix, name in GPU_FAMILIES:
+            if c.startswith(prefix):
+                return name
+    return node
 
 
 def collect_graphics(env, pci):
@@ -946,13 +1074,24 @@ def collect_graphics(env, pci):
         render = renders.get(devpath)
         gpu = {
             "card": name, "pci": dev["addr"] if dev else None,
-            "name": (dev or {}).get("device") or clean(
-                rd(env, card + "/device/of_node/name")) or driver,
+            "name": (dev or {}).get("device"),
             "vendor": (dev or {}).get("vendor"),
             "driver": driver, "render": render,
             "integrated": is_integrated(dev, index),
             "outputs": [],
         }
+        if dev is None:
+            node = clean(rd(env, card + "/device/of_node/name"))
+            compat = [c for c in (env.read(card + "/device/of_node/compatible")
+                                  or "").split("\x00") if c]
+            gpu["kind"] = soc_graphics_kind(driver, compat, node)
+            if gpu["kind"] == "npu":
+                gpu["name"] = "NPU (%s)" % (driver or node)
+            elif gpu["kind"] == "display":
+                gpu["name"] = "Display controller (%s)" % (driver or node)
+            else:
+                gpu["name"] = soc_gpu_name(env, card + "/device", compat, node)
+        gpu["name"] = gpu["name"] or driver
         for sub in env.listdir("/sys/class/drm"):
             if sub.startswith(name + "-"):
                 status = rd(env, "/sys/class/drm/%s/status" % sub)
@@ -981,8 +1120,28 @@ def collect_graphics(env, pci):
                            "max": rint(env, "/sys/class/devfreq/%s/max_freq" % devfreq)}
         if gpu["integrated"] and render and render[7:].isdigit():
             gpu["codecs"] = collect_vaapi(env, render)
-        if driver in ("vc4", "rockchip-drm", "sun4i-drm", "meson-drm") and not render:
+        # A display controller, even with a render node (the Rockchip
+        # vendor kernel gives it one for its 2D engine).
+        if gpu.get("kind") == "display" or (driver in DISPLAY_DRIVERS and not render):
             gpu["display_only"] = True
+        gpus.append(gpu)
+    # The Arm vendor Mali driver (kbase) is no DRM device: it is /dev/mali0.
+    for name in env.listdir("/sys/class/misc"):
+        if not re.match(r"^mali\d+$", name):
+            continue
+        devpath = env.realpath("/sys/class/misc/%s/device" % name)
+        compat = [c for c in (env.read(devpath + "/of_node/compatible")
+                              or "").split("\x00") if c]
+        gpu = {"card": name, "pci": None, "vendor": "Arm",
+               "name": soc_gpu_name(env, devpath, compat, "Mali"),
+               "driver": link_name(env, devpath + "/driver") or "mali",
+               "render": None, "integrated": True, "kind": "gpu",
+               "device": "/dev/" + name, "outputs": []}
+        for d in env.listdir("/sys/class/devfreq"):
+            if env.realpath("/sys/class/devfreq/%s/device" % d) == devpath:
+                gpu["devfreq"] = d
+                gpu["freq"] = {"min": rint(env, "/sys/class/devfreq/%s/min_freq" % d),
+                               "max": rint(env, "/sys/class/devfreq/%s/max_freq" % d)}
         gpus.append(gpu)
     return gpus
 
@@ -1318,9 +1477,15 @@ def collect_system(env, smbios, records):
     })
     model = env.read("/sys/firmware/devicetree/base/model")
     sysinfo["dt_model"] = clean(model)
-    compat = env.read("/sys/firmware/devicetree/base/compatible")
-    sysinfo["dt_compatible"] = [c for c in (compat or "").split("\x00") if c]
+    sysinfo["dt_compatible"] = dt_compatible(env)
+    sysinfo["soc"] = soc_name(sysinfo["dt_compatible"])
     sysinfo["uefi"] = env.isdir("/sys/firmware/efi")
+    sysinfo["uboot"] = clean(env.read(
+        "/sys/firmware/devicetree/base/chosen/u-boot,version"))
+    # Arm boards without UEFI start from a boot loader (mostly U-Boot)
+    # that hands the kernel a device tree; there is no BIOS.
+    sysinfo["boot"] = "uefi" if sysinfo["uefi"] else (
+        "devicetree" if sysinfo["dt_model"] or sysinfo["dt_compatible"] else "bios")
     sb = env.read("/sys/firmware/efi/efivars/SecureBoot-"
                   "8be4df61-93ca-11d2-aa0d-00e098032b8c", binary=True)
     sysinfo["secure_boot"] = (sb[-1] == 1) if sb and len(sb) >= 5 else None
@@ -1485,6 +1650,8 @@ def read_sensors(env, inv):
             continue
         devpath = env.realpath(d + "/device") if env.exists(d + "/device") else ""
         dev = os.path.basename(devpath)
+        if dev.startswith("thermal_zone"):
+            dev = ""  # The chip name (ddr_thermal) says more than the zone.
         # A discrete graphics card belongs to its own plugin or none.
         if dev in gpus and not gpus[dev].get("integrated"):
             continue

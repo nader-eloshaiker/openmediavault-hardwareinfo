@@ -1,3 +1,23 @@
+openmediavault-hardwareinfo (8.0.1) stable; urgency=low
+
+  * Arm boards, from the first forum reports (FriendlyElec CM3588,
+    Odroid HC4):
+    - The processor shows the SoC and all its core types, such as
+      "Rockchip RK3588 (4 x Cortex-A55 + 4 x Cortex-A76)", and no longer
+      the first cluster only or "ARMv8 Processor" on a 32-bit kernel.
+    - Firmware shows the U-Boot version and device tree boot instead of
+      "Legacy BIOS boot".
+    - Graphics names the Mali GPU (also with the vendor Mali driver),
+      calls the display block a display controller, and shows an NPU as
+      an AI accelerator, not as graphics.
+    - Memory shows the size on the board from the device tree, and says
+      that soldered memory has no readable type, speed or maker, instead
+      of an empty Modules tab.
+    - The memory temperature is named after its sensor, not the thermal
+      zone.
+
+ -- Nader Eloshaiker <1904325+nader-eloshaiker@users.noreply.github.com>  Sat, 26 Dec 2026 12:00:00 +1100
+
 openmediavault-hardwareinfo (8.0.0) stable; urgency=low
 
   * First release: Diagnostics > Hardware shows the processor, memory
