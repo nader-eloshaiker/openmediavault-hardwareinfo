@@ -205,6 +205,38 @@ class Fixtures(unittest.TestCase):
         ddr = [s for s in lv["sensors"] if s["chip"] == "ddr_thermal"]
         self.assertEqual((ddr[0]["group"], ddr[0]["device"]), ("memory", None))
 
+    def test_os_sources_first(self):
+        # Where the OS names the SoC, the core types and the Mali model,
+        # its names win over the tables (the tables are fallbacks). The
+        # values differ from the tables on purpose, to show which won.
+        with open(os.path.join(FIXTURES, "synthetic-odroid-hc4-armhf.json")) as f:
+            data = json.load(f)
+        files, dirs = data["files"], data["dirs"]
+        dirs["/sys/bus/soc/devices"] = ["soc0", "soc1"]
+        files["/sys/bus/soc/devices/soc0/family"] = ["jep106:0a41\n"]
+        files["/sys/bus/soc/devices/soc0/soc_id"] = ["jep106:0a41:0001\n"]
+        files["/sys/bus/soc/devices/soc1/family"] = ["Amlogic Meson\n"]
+        files["/sys/bus/soc/devices/soc1/soc_id"] = ["SM1 (S905X3)\n"]
+        data["cmds"]["journalctl -k -b -o cat --no-pager -g mali-[a-z]?[0-9]+ id 0x"] = [
+            [0, "panfrost ffe40000.gpu: mali-g52 id 0x7402 major 0x0 minor 0x0 status 0x0\n"]]
+        data["cmds"]["lscpu -J"] = [[0, json.dumps({"lscpu": [
+            {"field": "Architecture:", "data": "aarch64"},
+            {"field": "Vendor ID:", "data": "ARM", "children": [
+                {"field": "Model name:", "data": "Cortex-A99"}]}]})]]
+        inv = hw.inventory(hw.Replay(data), refresh=True, cache=False)
+        self.assertEqual(inv["system"]["soc"], "Amlogic S905X3")
+        self.assertEqual(inv["cpu"]["model"], "Amlogic S905X3 (4 x Cortex-A99)")
+        self.assertEqual(inv["cpu"]["core_types"], [{"name": "Cortex-A99", "cpus": [0, 1, 2, 3]}])
+        self.assertEqual(inv["cpu"]["core_names_from"], ["lscpu"])
+        self.assertEqual([g["name"] for g in inv["graphics"]], ["Mali-G52"])
+
+    def test_tables_when_os_is_silent(self):
+        # lscpu names one type for two clusters: the table names both.
+        inv, lv, found = run("synthetic-rk3588")
+        self.assertEqual(inv["cpu"]["core_names_from"], ["table"])
+        inv, lv, found = run("synthetic-odroid-hc4-armhf")
+        self.assertEqual(inv["system"]["soc"], "Amlogic S905X3/S905D3/S905Y3")
+
     def test_soc_names(self):
         self.assertEqual(hw.soc_name(["raspberrypi,4-model-b", "brcm,bcm2711"]),
                          "Broadcom BCM2711")

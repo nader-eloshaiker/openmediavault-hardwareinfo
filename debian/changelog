@@ -1,3 +1,17 @@
+openmediavault-hardwareinfo (8.0.3) stable; urgency=low
+
+  * Arm boards: names come from the OS first, and the plugin's own tables
+    are only a fallback:
+    - The SoC name from the kernel's socinfo driver (/sys/bus/soc), such
+      as "Amlogic S905X3" instead of "S905X3/S905D3/S905Y3".
+    - The core types from lscpu (util-linux), one name per core type.
+    - The Mali model from the line that panfrost or panthor writes to
+      the kernel log at boot. Only that line is read.
+  * The recording steps in docs/reporting.md cover sudo, and the issue
+    form no longer says that no Arm board was tested.
+
+ -- Nader Eloshaiker <1904325+nader-eloshaiker@users.noreply.github.com>  Sat, 26 Dec 2026 17:07:05 +1100
+
 openmediavault-hardwareinfo (8.0.2) stable; urgency=low
 
   * Arm boards, from the Odroid HC4 report on 8.0.1:
