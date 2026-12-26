@@ -446,8 +446,8 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 		$th = $live['throttle'] ?? [];
 		if (!empty($th['core']) || !empty($th['package'])) {
 			$rows[] = $this->reading(gettext("Slowed down for heat"), NULL, sprintf(
-				gettext("%d times on cores, %d times on the package, since boot"),
-				$th['core'] ?? 0, $th['package'] ?? 0));
+				gettext("%s on cores, %s on the package, since boot"),
+				$this->times($th['core'] ?? 0), $this->times($th['package'] ?? 0)));
 		}
 		$names = ["cpu" => gettext("Tasks waiting for a CPU"),
 			"memory" => gettext("Tasks waiting for memory"),
@@ -1548,8 +1548,8 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 				$f['ce'], $f['ue'])];
 		case "throttle":
 			return [gettext("The processor slowed down because of heat."),
-				sprintf(gettext("%d times on cores and %d times on the package since boot. Check the cooling."),
-				$f['core'] ?? 0, $f['package'] ?? 0)];
+				sprintf(gettext("%s on cores and %s on the package since boot. Check the cooling."),
+				$this->times($f['core'] ?? 0), $this->times($f['package'] ?? 0))];
 		case "undervoltage":
 			return [gettext("The power supply voltage is too low."),
 				gettext("The board reports under-voltage. Use a stronger power supply.")];
@@ -1977,6 +1977,11 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 			return $nic['driver'] ?? "";
 		}
 		return gettext("Part of the system on chip");
+	}
+
+	private function times($n)
+	{
+		return sprintf(ngettext("%d time", "%d times", (int)$n), (int)$n);
 	}
 
 	private function mib($mb)
