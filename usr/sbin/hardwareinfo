@@ -668,6 +668,23 @@ def lscpu_fields(text):
     return fields
 
 
+# No processor sold runs above this; firmware that does not know the
+# real value often writes a placeholder such as 8300 MHz.
+MAX_PLAUSIBLE_MHZ = 6500
+
+
+def plausible_max_mhz(mhz, policies):
+    """The firmware's "Max Speed", or None if it cannot be true: above any
+    processor's speed, or far above the kernel's highest clock (the
+    turbo of a processor with boost off is about 1.2 times its base)."""
+    if not mhz:
+        return None
+    kernel = max([p["max_khz"] or 0 for p in policies] or [0]) / 1000
+    if mhz > MAX_PLAUSIBLE_MHZ or (kernel and mhz > kernel * 1.6):
+        return None
+    return mhz
+
+
 def collect_cpu(env, dmi_records):
     base = "/sys/devices/system/cpu"
     rc, out = env.run(["lscpu", "-J"])
@@ -781,7 +798,7 @@ def collect_cpu(env, dmi_records):
     for r in dmi_records:
         if r["_type"] == 4 and clean(r.get("Version")):
             cpu["socket"] = clean(r.get("Socket Designation"))
-            cpu["dmi_max_mhz"] = dmi_int(r.get("Max Speed"))
+            cpu["dmi_max_mhz"] = plausible_max_mhz(dmi_int(r.get("Max Speed")), policies)
             cpu["dmi_cur_mhz"] = dmi_int(r.get("Current Speed"))
             cpu["ext_clock_mhz"] = dmi_int(r.get("External Clock"))
             cpu["voltage"] = dmi_float(r.get("Voltage"))

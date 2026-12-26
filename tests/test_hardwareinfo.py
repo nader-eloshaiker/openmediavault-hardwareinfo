@@ -237,6 +237,17 @@ class Fixtures(unittest.TestCase):
         inv, lv, found = run("synthetic-odroid-hc4-armhf")
         self.assertEqual(inv["system"]["soc"], "Amlogic S905X3/S905D3/S905Y3")
 
+    def test_firmware_max_speed_placeholder(self):
+        # An i3-9100 board (forum report) gives "Max Speed: 8300 MHz";
+        # the kernel's top clock is 3.6 GHz with turbo off.
+        policies = [{"max_khz": 3600000}]
+        self.assertIsNone(hw.plausible_max_mhz(8300, policies))
+        self.assertEqual(hw.plausible_max_mhz(4200, policies), 4200)
+        self.assertIsNone(hw.plausible_max_mhz(8300, []))
+        self.assertEqual(hw.plausible_max_mhz(4100, []), 4100)
+        inv, lv, found = run("ts877-ryzen7-2700")
+        self.assertEqual(inv["cpu"]["dmi_max_mhz"], 4100)
+
     def test_soc_names(self):
         self.assertEqual(hw.soc_name(["raspberrypi,4-model-b", "brcm,bcm2711"]),
                          "Broadcom BCM2711")

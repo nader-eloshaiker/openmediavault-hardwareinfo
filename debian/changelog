@@ -2,6 +2,9 @@ openmediavault-hardwareinfo (8.0.5) stable; urgency=low
 
   * Heat throttling: "1 time", not "1 times", on the Processor Live tab
     and in the finding.
+  * Processor: a firmware "Max Speed" that cannot be true (such as the
+    8300 MHz placeholder some BIOSes write) is no longer shown, nor used
+    for the "up to" clock in the overview.
 
  -- Nader Eloshaiker <1904325+nader-eloshaiker@users.noreply.github.com>  Sat, 26 Dec 2026 21:46:53 +1100
 
