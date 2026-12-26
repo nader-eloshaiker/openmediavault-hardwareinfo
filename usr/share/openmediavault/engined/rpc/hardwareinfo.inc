@@ -453,7 +453,7 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 		if ($installed > 0) {
 			$this->add($rows, $g, gettext("Installed"), $this->mib($installed));
 		} elseif (!empty($mem['dt_bytes'])) {
-			$this->add($rows, $g, gettext("Installed"), $this->mib($mem['dt_bytes'] / 1048576));
+			$this->add($rows, $g, gettext("Installed"), $this->boardMemory($mem['dt_bytes']));
 		}
 		if ($this->solderedMemory($inv)) {
 			$this->add($rows, $g, gettext("Modules"), gettext("Soldered on the board. Boards like this have no SMBIOS table, so the type, speed and maker of the memory can't be read. The board's specification lists them."));
@@ -561,7 +561,7 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 		if (empty($mem['modules']) && empty($spds) && $this->solderedMemory($inv)) {
 			$size = $mem['dt_bytes'] ?? (($mem['total_kb'] ?? 0) * 1024);
 			$rows[] = ["slot" => gettext("Soldered on the board"),
-				"size" => $size > 0 ? $this->mib($size / 1048576) : "",
+				"size" => $size > 0 ? $this->mib($this->nominalMib($size)) : "",
 				"type" => "", "speed" => "", "rated" => "", "maker" => "", "part" => "",
 				"details" => gettext("This board has no SMBIOS table, so the type, speed and maker can't be read. See the board's specification.")];
 		}
@@ -863,6 +863,10 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 			if (!empty($c['pci']) && isset($pci[$c['pci']])) {
 				$d = $pci[$c['pci']];
 				$row['driver'] = $d['driver'] ?? "";
+				if ($c['kind'] === "ide" && $row['driver'] === "ahci") {
+					// Some SATA cards report the IDE class but run as AHCI.
+					$row['kind'] = $kinds['sata'];
+				}
 				$row['link'] = $this->pcieLink($d['cur_speed'] ?? NULL, $d['cur_width'] ?? NULL);
 				$row['ceiling'] = !empty($d['path_bandwidth']) ? $this->mbs($d['path_bandwidth']) : "";
 			} elseif (!empty($c['usb']) && isset($usb[$c['usb']])) {
@@ -1008,7 +1012,7 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 			$speed = $l['speed_mbps'] ?? ($nic['speed_mbps'] ?? NULL);
 			$state = $l['operstate'] ?? ($nic['operstate'] ?? "");
 			$adapter = $d ? $this->pciName($d) : (!empty($nic['usb']) && isset($usb[$nic['usb']]) ?
-				$this->usbName($usb[$nic['usb']]) : ($nic['driver'] ?? ""));
+				$this->usbName($usb[$nic['usb']]) : $this->socNicName($inv, $nic));
 			$pcie = "";
 			if ($d) {
 				$pcie = $this->pcieLink($d['cur_speed'] ?? NULL, $d['cur_width'] ?? NULL);
@@ -1091,7 +1095,8 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 				$ctrl = !empty($u['controller']) && isset($pci[$u['controller']]) ?
 					$this->pciName($pci[$u['controller']]) : gettext("USB controller");
 				$rows[] = ["port" => sprintf(gettext("Bus %d"), $u['bus'] ?? 0),
-					"device" => sprintf(gettext("%s, USB %s root hub, %d ports"), $ctrl,
+					"device" => sprintf(ngettext("%s, USB %s root hub, %d port",
+						"%s, USB %s root hub, %d ports", $u['ports'] ?? 0), $ctrl,
 						$this->usbVersion($u['version'] ?? ""), $u['ports'] ?? 0),
 					"kind" => gettext("Controller"),
 					"speed" => $this->usbSpeed($u['speed_mbps'] ?? NULL),
@@ -1263,7 +1268,7 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 		$this->add($rows, $g, gettext("Revision"), $s['bios_revision'] ?? NULL);
 		$this->add($rows, $g, gettext("Embedded controller"), $s['firmware_revision'] ?? NULL);
 		$this->add($rows, $g, gettext("SMBIOS version"), $s['smbios'] ?? NULL);
-		$this->add($rows, $g, gettext("Boot mode"), $this->bootText($s));
+		$this->add($rows, $g, gettext("Boot mode"), $this->bootText($s, FALSE));
 		$this->add($rows, $g, gettext("Boot loader"), !empty($s['uboot']) ? "U-Boot " . $s['uboot'] : NULL);
 		if (!empty($s['uefi'])) {
 			$this->add($rows, $g, gettext("Secure Boot"), ($s['secure_boot'] ?? NULL) === NULL ?
@@ -1580,7 +1585,7 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 			$usable = !empty($mem['total_kb']) ? $this->mib($mem['total_kb'] / 1024) : NULL;
 			if (!empty($mem['dt_bytes']) && $usable !== NULL) {
 				return sprintf(gettext("%s on the board, %s usable"),
-					$this->mib($mem['dt_bytes'] / 1048576), $usable);
+					$this->mib($this->nominalMib($mem['dt_bytes'])), $usable);
 			}
 			return $usable;
 		}
@@ -1636,7 +1641,7 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 	 * How the machine started. Arm boards without UEFI start from a boot
 	 * loader (mostly U-Boot) with a device tree: there is no BIOS.
 	 */
-	private function bootText($s)
+	private function bootText($s, $withLoader = TRUE)
 	{
 		if (!empty($s['uefi'])) {
 			return "UEFI";
@@ -1644,7 +1649,8 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 		$boot = $s['boot'] ?? (!empty($s['dt_model']) || !empty($s['dt_compatible']) ?
 			"devicetree" : "bios");
 		if ($boot === "devicetree") {
-			return !empty($s['uboot']) ? sprintf(gettext("U-Boot %s, device tree"), $s['uboot']) :
+			return !empty($s['uboot']) && $withLoader ?
+				sprintf(gettext("U-Boot %s, device tree"), $s['uboot']) :
 				gettext("Boot loader with device tree (no BIOS or UEFI)");
 		}
 		return gettext("Legacy BIOS boot");
@@ -1903,6 +1909,44 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 	{
 		return $kb >= 1024 ? sprintf(gettext("%s MiB"), $this->num($kb / 1024, $kb % 1024 ? 1 : 0)) :
 			sprintf(gettext("%d KiB"), $kb);
+	}
+
+	/**
+	 * The memory size a board is sold with. The device tree leaves out
+	 * what the SoC reserves for itself (a 4 GB board shows about 3.8 GiB),
+	 * so round up to the next usual size when the gap is small.
+	 */
+	private function nominalMib($bytes)
+	{
+		$mib = $bytes / 1048576;
+		foreach ([256, 512, 1024, 1536, 2048, 3072, 4096, 6144, 8192, 12288, 16384,
+				24576, 32768, 49152, 65536] as $size) {
+			if ($mib <= $size) {
+				return $mib >= $size * 0.875 ? $size : $mib;
+			}
+		}
+		return $mib;
+	}
+
+	private function boardMemory($bytes)
+	{
+		$nominal = $this->nominalMib($bytes);
+		$seen = $bytes / 1048576;
+		return abs($nominal - $seen) < 1 ? $this->mib($seen) :
+			sprintf(gettext("%s (the boot loader reports %s; the system on chip reserves the rest)"),
+			$this->mib($nominal), $this->mib($seen));
+	}
+
+	/**
+	 * A network adapter that is not on PCI or USB is part of the SoC.
+	 */
+	private function socNicName($inv, $nic)
+	{
+		$s = $inv['system'] ?? [];
+		if (empty($s['dt_model']) && empty($s['dt_compatible'])) {
+			return $nic['driver'] ?? "";
+		}
+		return gettext("Part of the system on chip");
 	}
 
 	private function mib($mb)
