@@ -13,3 +13,7 @@ data:
       service: HardwareInfo
       get:
         method: getReport
+    buttonAlign: start
+    buttons:
+      - text: _("Download full recording")
+        url: "/download?service=HardwareInfo&method=getRecording&params={}"

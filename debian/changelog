@@ -1,3 +1,16 @@
+openmediavault-hardwareinfo (8.0.4) stable; urgency=low
+
+  * Report page: a "Download full recording" button saves
+    hardwareinfo-record.txt, so a tester needs no command line. It runs
+    the same read-only `hardwareinfo record --live` (serials, UUIDs and
+    MAC addresses blanked), for administrators only.
+  * `hardwareinfo record` says where it wrote the recording when the
+    screen shows nothing.
+  * docs/reporting.md: the button first; for older versions, where the
+    file is and how to copy its text into the form.
+
+ -- Nader Eloshaiker <1904325+nader-eloshaiker@users.noreply.github.com>  Sat, 26 Dec 2026 21:03:33 +1100
+
 openmediavault-hardwareinfo (8.0.3) stable; urgency=low
 
   * Arm boards: names come from the OS first, and the plugin's own tables

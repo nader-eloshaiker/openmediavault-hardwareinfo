@@ -39,12 +39,24 @@ machine that is very different from the tested ones. Then I can ask for a
 full recording. It holds every file and command output the plugin read, so
 the tests can replay your machine exactly. It also only reads.
 
+1. In the OMV web interface, open **Diagnostics › Hardware › Report**.
+2. Click **Download full recording** below the report. It takes a few
+   seconds, and your browser saves `hardwareinfo-record.txt`.
+3. Attach `hardwareinfo-record.txt` to the issue. If you have no GitHub
+   account, attach it to a post in the forum thread.
+
+Plugin versions before 8.0.4 have no button. There, use the command line:
+
 1. Log in to the NAS as root (at its keyboard, or with SSH).
 2. Run `hardwareinfo record --live > hardwareinfo-record.txt`.
    If you log in as another user (Armbian, for example), run
    `sudo hardwareinfo record --live > hardwareinfo-record.txt`.
-3. Attach `hardwareinfo-record.txt` to the issue. If you have no GitHub
-   account, attach it to a post in the forum thread.
+   The screen shows nothing: the recording goes into the file, in the
+   folder you are in (`/root` for root).
+3. Print the file with `cat hardwareinfo-record.txt` and copy the text into
+   the form's "Full recording" box. Line breaks from the copy do not
+   matter. Or copy the file to your computer with an SFTP client such as
+   WinSCP.
 
 On an Arm board, the recording shows which names come from the kernel and
 which from the plugin's own tables, so the plugin can rely on the kernel.

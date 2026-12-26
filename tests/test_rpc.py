@@ -24,13 +24,18 @@ def docker_ok():
                           stderr=subprocess.DEVNULL).returncode == 0
 
 
+RECORDING = "H4sIAAAAAAAC/6tWSsvMSS1WslKorq0FAHWDSiENAAAA"
+
+
 def rpc(name):
     inv, lv, found = run(name)
     data = {"version": 1, "inventory": inv, "live": lv, "findings": found}
     with tempfile.TemporaryDirectory() as tmp:
         with open(os.path.join(tmp, "current.json"), "w") as f:
             json.dump(data, f)
-        script = ("printf '#!/bin/sh\\ncat /data/current.json\\n' > /usr/sbin/hardwareinfo"
+        # The stub helper: `record` gives a tiny recording, `get` the data.
+        script = ("printf '#!/bin/sh\\n[ \"$1\" = record ] && { echo %s; exit 0; }\\n"
+                  "cat /data/current.json\\n' > /usr/sbin/hardwareinfo" % RECORDING +
                   " && chmod 755 /usr/sbin/hardwareinfo"
                   " && php -d display_errors=stderr /src/tests/php/harness.php")
         proc = subprocess.run(
@@ -65,7 +70,7 @@ class Rpc(unittest.TestCase):
                 self.assertTrue(out["role_checked"])
                 plain = out["plain"]
                 for method, rows in plain.items():
-                    if method in ("getGauges", "getSettings", "getReport"):
+                    if method in ("getGauges", "getSettings", "getReport", "getRecording"):
                         continue
                     self.assertIsInstance(rows, list, method)
                 for cell in cells([r for m in plain.values() if isinstance(m, list) for r in m]):
@@ -75,6 +80,18 @@ class Rpc(unittest.TestCase):
                 self.assertTrue(plain["getOverview"])
                 self.assertTrue(plain["getFindings"])
                 self.assertIn("Hardware report", plain["getReport"])
+
+    def test_recording_download(self):
+        # OMV's download proxy sends "content" as the file.
+        rec = self.results["qemu-arm64"]["plain"]["getRecording"]
+        self.assertEqual(rec["filename"], "hardwareinfo-record.txt")
+        self.assertEqual(rec["content"], RECORDING + "\n")
+        self.assertEqual(rec["headers"]["Content-Type"], "text/plain")
+        # OMV refuses a method on download.php (HTTP 403) unless it is
+        # registered for that entry point.
+        options = self.results["qemu-arm64"]["method_options"]
+        self.assertEqual(options["getRecording"], {"allowlist": ["download"]})
+        self.assertEqual(options["getReport"], [])
 
     def test_report_has_no_private_data(self):
         for name, out in self.results.items():

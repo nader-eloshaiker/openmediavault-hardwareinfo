@@ -48,6 +48,9 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 		$this->registerMethod("getOverview");
 		$this->registerMethod("getFindings");
 		$this->registerMethod("getReport");
+		// Only through OMV's /download route (download.php), which is
+		// what the Report page's button calls.
+		$this->registerMethod("getRecording", NULL, ["allowlist" => ["download"]]);
 		$this->registerMethod("getProcessor");
 		$this->registerMethod("getProcessorLive");
 		$this->registerMethod("getMemory");
@@ -192,6 +195,24 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 	}
 
 	/**
+	 * A full recording (`hardwareinfo record --live`) as a file download,
+	 * through OMV's /download route, so testers need no shell. The
+	 * helper blanks serials, UUIDs and MAC addresses before it writes.
+	 */
+	public function getRecording($params, $context)
+	{
+		$this->validateMethodContext($context, ["role" => OMV_ROLE_ADMINISTRATOR]);
+		[$status, $out] = $this->runHelper([self::HELPER, "record", "--live"]);
+		$out = trim($out);
+		// The recording is gzip in base64: nothing else may go out.
+		if ($status !== 0 || $out === "" || !preg_match('#^[A-Za-z0-9+/=]+$#', $out)) {
+			throw new \OMV\Exception(gettext("The hardware helper failed."));
+		}
+		return ["filename" => "hardwareinfo-record.txt", "content" => $out . "\n",
+			"headers" => ["Content-Type" => "text/plain"]];
+	}
+
+	/**
 	 * A plain-text report of every page, for forum posts. Serial numbers
 	 * and MAC addresses are always left out.
 	 */
@@ -205,7 +226,8 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 			"  2. " . gettext("Open this address and paste the report into the form:"),
 			"     " . self::REPORT_URL,
 			"  3. " . gettext("Tell what is wrong, and what the correct value is."),
-			gettext("This report leaves out serials and MAC addresses."), ""];
+			gettext("This report leaves out serials and MAC addresses."),
+			gettext("If you are asked for a full recording, click \"Download full recording\" below this report, and attach the file to the form."), ""];
 		$section = function($title, $rows, $cols) use (&$out) {
 			$out[] = "== " . $title;
 			$last = NULL;
@@ -1416,6 +1438,23 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 		if ($refresh) {
 			$argv[] = "--refresh";
 		}
+		[$status, $out] = $this->runHelper($argv);
+		$data = json_decode($out, TRUE);
+		if ($status !== 0 || !is_array($data) || ($data['version'] ?? 0) !== 1) {
+			throw new \OMV\Exception(gettext("The hardware helper failed."));
+		}
+		$this->cache[$key] = $data;
+		if (isset($data['inventory'])) {
+			$this->cache['inventory'] = $data;
+		}
+		return $data;
+	}
+
+	/**
+	 * [exit status, output] of the helper, with a time and size limit.
+	 */
+	private function runHelper(array $argv)
+	{
 		$spec = [0 => ["file", "/dev/null", "r"], 1 => ["pipe", "w"],
 			2 => ["file", "/dev/null", "w"]];
 		$proc = proc_open($argv, $spec, $pipes, "/",
@@ -1444,16 +1483,7 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 			}
 		}
 		fclose($pipes[1]);
-		$status = proc_close($proc);
-		$data = json_decode($out, TRUE);
-		if ($status !== 0 || !is_array($data) || ($data['version'] ?? 0) !== 1) {
-			throw new \OMV\Exception(gettext("The hardware helper failed."));
-		}
-		$this->cache[$key] = $data;
-		if (isset($data['inventory'])) {
-			$this->cache['inventory'] = $data;
-		}
-		return $data;
+		return [proc_close($proc), $out];
 	}
 
 	private function inventory()

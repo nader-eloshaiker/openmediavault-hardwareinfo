@@ -82,7 +82,8 @@ body:
       label: Full recording (optional)
       description: >
         Only if asked, or for a machine that is very different: attach the
-        file that `hardwareinfo record --live` writes. See docs/reporting.md.
+        file from the "Download full recording" button on the Report page,
+        or paste its text here. See docs/reporting.md.
   - type: input
     id: versions
     attributes:

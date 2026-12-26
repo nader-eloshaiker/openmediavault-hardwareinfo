@@ -149,7 +149,10 @@ datatable_page("other", "Other devices", "mdi:dots-horizontal-circle-outline", 1
 PAGES.append(("report", "Report", "mdi:text-box-outline", 120, "text",
               "  type: textPage\n  config:\n    hasReloadButton: true\n"
               "    hasCopyToClipboardButton: true\n    request:\n"
-              "      service: HardwareInfo\n      get:\n        method: getReport\n"))
+              "      service: HardwareInfo\n      get:\n        method: getReport\n"
+              "    buttonAlign: start\n    buttons:\n"
+              "      - text: _(\"Download full recording\")\n"
+              "        url: \"/download?service=HardwareInfo&method=getRecording&params={}\"\n"))
 PAGES.append(("settings", "Settings", "mdi:cog-outline", 130, "form",
               "  type: formPage\n  config:\n    request:\n      service: HardwareInfo\n"
               "      get:\n        method: getSettings\n      post:\n        method: setSettings\n"
