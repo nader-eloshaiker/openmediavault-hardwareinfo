@@ -230,6 +230,47 @@ class Fixtures(unittest.TestCase):
         self.assertEqual(inv["cpu"]["core_names_from"], ["lscpu"])
         self.assertEqual([g["name"] for g in inv["graphics"]], ["Mali-G52"])
 
+    def test_cm3588_recording(self):
+        # A real FriendlyElec CM3588 NAS (forum, 8.0.3): vendor kernel 6.1,
+        # no /sys/bus/soc, lscpu names both core types.
+        inv, lv, found = run("friendlyelec-cm3588-rk3588")
+        cpu = inv["cpu"]
+        self.assertEqual(cpu["model"], "Rockchip RK3588 (4 x Cortex-A55 + 4 x Cortex-A76)")
+        self.assertEqual(cpu["core_names_from"], ["lscpu"])
+        # related_cpus is "0 1 2 3", not "0-3".
+        self.assertEqual([p["cpus"] for p in cpu["policies"]], [[0, 1, 2, 3], [4, 5], [6, 7]])
+        self.assertEqual([g["name"] for g in inv["graphics"] if g["kind"] == "gpu"], ["Mali-G610"])
+        nvme = [d for d in inv["pci"] if d["class_id"] == "0108"][0]
+        self.assertEqual((nvme["cur_width"], nvme["link_cap_width"]), (1, 4))
+        self.assertIn("pcie_width", codes(found))
+
+    def test_board_wires_fewer_lanes(self):
+        # The CM3588 gives each M.2 slot one lane (num-lanes in the
+        # controller's device tree node): no lane warning then.
+        with open(os.path.join(FIXTURES, "friendlyelec-cm3588-rk3588.json")) as f:
+            data = json.load(f)
+        data["files"]["/sys/devices/platform/fe150000.pcie/of_node/num-lanes"] = [
+            {"b64": "AAAAAQ=="}]
+        inv = hw.inventory(hw.Replay(data), refresh=True, cache=False)
+        nvme = [d for d in inv["pci"] if d["class_id"] == "0108"][0]
+        self.assertEqual((nvme["link_cap_width"], nvme["board_lanes"]), (1, 1))
+        self.assertEqual(nvme["max_width"], 4)
+        lv = hw.live(hw.Replay(data), inv, cache=False)
+        self.assertNotIn("pcie_width", codes(hw.findings(inv, lv)))
+
+    def test_cpu_list(self):
+        self.assertEqual(hw.cpu_list("0-3,8"), [0, 1, 2, 3, 8])
+        self.assertEqual(hw.cpu_list("4 5\n"), [4, 5])
+        self.assertEqual(hw.cpu_list(""), [])
+
+    def test_geekom_ax7pro(self):
+        # A real Ryzen 9 7940HS mini PC (forum, 8.0.5).
+        inv, lv, found = run("geekom-ax7pro-ryzen9-7940hs")
+        self.assertEqual([g["name"] for g in inv["graphics"]], ["Radeon 780M (Phoenix1)"])
+        self.assertEqual(inv["cpu"]["dmi_max_mhz"], 5250)
+        self.assertEqual([m["size_mb"] for m in inv["memory"]["modules"]], [16384, 16384])
+        self.assertEqual(found, [])
+
     def test_tables_when_os_is_silent(self):
         # lscpu names one type for two clusters: the table names both.
         inv, lv, found = run("synthetic-rk3588")

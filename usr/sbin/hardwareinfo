@@ -295,9 +295,10 @@ def link_name(env, path):
 
 
 def cpu_list(text):
-    """'0-3,8' -> [0, 1, 2, 3, 8]."""
+    """'0-3,8' or '0 1 2 3' -> a list of CPU numbers. related_cpus and
+    affected_cpus use spaces; the *_list files use ranges."""
     cpus = []
-    for part in (text or "").strip().split(","):
+    for part in re.split(r"[,\s]+", (text or "").strip()):
         if not part:
             continue
         if "-" in part:
@@ -476,8 +477,22 @@ def collect_pci(env):
             "max_speed": link_speed(rd(env, path + "/max_link_speed")),
             "max_width": link_width(rd(env, path + "/max_link_width")),
         }
+        if dev["parent"] is None:
+            dev["board_lanes"] = board_lanes(env, real)
         devices.append(dev)
     return devices
+
+
+def board_lanes(env, real):
+    """The lanes the board wires to a root port, from the device tree
+    node of its controller (num-lanes). Arm boards often give each slot
+    fewer lanes than the controller has; x86 has no such node."""
+    controller = os.path.dirname(os.path.dirname(real))
+    raw = env.read(controller + "/of_node/num-lanes", binary=True)
+    if raw and len(raw) == 4:
+        lanes = int.from_bytes(raw, "big")
+        return lanes if 0 < lanes <= 32 else None
+    return None
 
 
 def pci_index(devices):
@@ -528,6 +543,11 @@ def add_pci_paths(devices, slots):
                 cap_speed = min(cap_speed, parent["max_speed"])
             if parent["max_width"] and cap_width:
                 cap_width = min(cap_width, parent["max_width"])
+        # The board may wire fewer lanes than both ends have.
+        lanes = dev.get("board_lanes") or (parent or {}).get("board_lanes")
+        if lanes and cap_width and lanes < cap_width:
+            cap_width = lanes
+            dev["board_lanes"] = lanes
         dev["link_cap_speed"] = cap_speed
         dev["link_cap_width"] = cap_width
     return devices
@@ -1653,6 +1673,15 @@ def safe(errors, name, func, default, *args):
         return default
 
 
+def name_from_cpu(graphics, cpu):
+    """AMD processors name their graphics in the model string ("AMD Ryzen 9
+    7940HS w/ Radeon 780M Graphics"); lspci only has the chip ("Phoenix1")."""
+    m = re.search(r"\bw/ (Radeon(?: [\w-]+)*?)(?: Graphics)?$", (cpu or {}).get("model") or "")
+    gpus = [g for g in graphics if g.get("integrated") and g.get("driver") == "amdgpu"]
+    if m and len(gpus) == 1 and gpus[0].get("name") and m.group(1) not in gpus[0]["name"]:
+        gpus[0]["name"] = "%s (%s)" % (m.group(1), gpus[0]["name"])
+
+
 def build_inventory(env):
     errors = []
     smbios, records = safe(errors, "dmi", collect_dmi, (None, []), env)
@@ -1672,6 +1701,7 @@ def build_inventory(env):
         "plugins": {"qnap": installed(env, "openmediavault-qnap"),
                     "nvidia": installed(env, "openmediavault-nvidiamanagement")},
     }
+    safe(errors, "graphics name", name_from_cpu, None, inv["graphics"], inv["cpu"])
     inv["hwmon_chips"] = sorted({rd(env, "/sys/class/hwmon/%s/name" % h) or "?"
                                  for h in env.listdir("/sys/class/hwmon")})
     inv["errors"] = errors

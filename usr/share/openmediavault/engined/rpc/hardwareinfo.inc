@@ -841,6 +841,11 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 					$d['cur_width'] < $d['link_cap_width']) {
 				$note[] = sprintf(gettext("Uses %d of %d lanes"), $d['cur_width'], $d['link_cap_width']);
 			}
+			if (!$bridge && !empty($d['board_lanes']) && !empty($d['max_width']) &&
+					$d['board_lanes'] < $d['max_width']) {
+				$note[] = sprintf(ngettext("The board wires %d lane to this slot",
+					"The board wires %d lanes to this slot", (int)$d['board_lanes']), $d['board_lanes']);
+			}
 			if (!$bridge && !empty($d['max_speed']) && !empty($d['link_cap_speed']) &&
 					$d['link_cap_speed'] < $d['max_speed']) {
 				$note[] = sprintf(gettext("Limited to PCIe %s by the slot or bridge above"),
@@ -1742,8 +1747,13 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 		$vendor = $d['vendor'] ?? "";
 		$device = $d['device'] ?? "";
 		// lspci names such as "Advanced Micro Devices, Inc. [AMD]".
-		$vendor = preg_replace('/^.*\[(\w[\w ]*)\]$/', '$1', $vendor);
+		// "Advanced Micro Devices, Inc. [AMD/ATI]" gives "AMD".
+		$vendor = preg_replace('/^.*\[(\w[\w ]*)(\/[\w ]+)?\]$/', '$1', $vendor);
 		$vendor = preg_replace('/,? (Inc|Corporation|Corp|Co|Ltd|Technology|Electronics)\.?.*$/i', '', $vendor);
+		// pci.ids sometimes repeats the maker: "AMD IPU Device".
+		if ($vendor !== "" && stripos($device, $vendor . " ") === 0) {
+			$vendor = "";
+		}
 		$name = trim($vendor . " " . $device);
 		return $name !== "" ? $name : sprintf("%s:%s", $d['vendor_id'] ?? "?", $d['device_id'] ?? "?");
 	}
@@ -1962,7 +1972,8 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 	{
 		$nominal = $this->nominalMib($bytes);
 		$seen = $bytes / 1048576;
-		return abs($nominal - $seen) < 1 ? $this->mib($seen) :
+		// No note when both sizes print the same (8 GiB and 7.98 GiB).
+		return $this->mib($nominal) === $this->mib($seen) ? $this->mib($nominal) :
 			sprintf(gettext("%s (the boot loader reports %s; the system on chip reserves the rest)"),
 			$this->mib($nominal), $this->mib($seen));
 	}
