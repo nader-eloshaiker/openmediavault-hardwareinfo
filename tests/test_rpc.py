@@ -27,9 +27,11 @@ def docker_ok():
 RECORDING = "H4sIAAAAAAAC/6tWSsvMSS1WslKorq0FAHWDSiENAAAA"
 
 
-def rpc(name):
+def rpc(name, change=None):
     inv, lv, found = run(name)
     data = {"version": 1, "inventory": inv, "live": lv, "findings": found}
+    if change:
+        change(data)
     with tempfile.TemporaryDirectory() as tmp:
         with open(os.path.join(tmp, "current.json"), "w") as f:
             json.dump(data, f)
@@ -92,6 +94,16 @@ class Rpc(unittest.TestCase):
         options = self.results["qemu-arm64"]["method_options"]
         self.assertEqual(options["getRecording"], {"allowlist": ["download"]})
         self.assertEqual(options["getReport"], [])
+
+    def test_throttle_counts_singular(self):
+        def heat(data):
+            data["live"]["throttle"] = {"core": 1, "package": 3}
+            data["findings"].append({"code": "throttle", "level": "info",
+                                     "core": 1, "package": 3})
+        out = json.dumps(rpc("ts877-ryzen7-2700", heat)["plain"])
+        self.assertIn("1 time on cores, 3 times on the package, since boot", out)
+        self.assertIn("1 time on cores and 3 times on the package since boot", out)
+        self.assertNotIn("1 times", out)
 
     def test_report_has_no_private_data(self):
         for name, out in self.results.items():

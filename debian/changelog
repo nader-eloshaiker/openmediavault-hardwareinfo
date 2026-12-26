@@ -1,3 +1,10 @@
+openmediavault-hardwareinfo (8.0.5) stable; urgency=low
+
+  * Heat throttling: "1 time", not "1 times", on the Processor Live tab
+    and in the finding.
+
+ -- Nader Eloshaiker <1904325+nader-eloshaiker@users.noreply.github.com>  Sat, 26 Dec 2026 21:46:53 +1100
+
 openmediavault-hardwareinfo (8.0.4) stable; urgency=low
 
   * Report page: a "Download full recording" button saves
