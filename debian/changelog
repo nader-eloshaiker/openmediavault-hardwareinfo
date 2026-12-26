@@ -1,3 +1,21 @@
+openmediavault-hardwareinfo (8.0.2) stable; urgency=low
+
+  * Arm boards, from the Odroid HC4 report on 8.0.1:
+    - Memory shows the size the board is sold with ("4 GiB on the
+      board"), not the 3.8 GiB that the device tree leaves after the
+      SoC's reserved range.
+    - Graphics names the Mali model of common Amlogic, Rockchip and
+      Allwinner SoCs (such as Mali-G31) with the panfrost driver.
+    - The System page no longer repeats the U-Boot version in the boot
+      mode.
+    - A network adapter on the SoC is called "Part of the system on
+      chip", not by its driver name twice.
+  * A SATA card that reports the IDE class but runs with the ahci driver
+    shows as SATA (AHCI).
+  * USB: "1 port", not "1 ports".
+
+ -- Nader Eloshaiker <1904325+nader-eloshaiker@users.noreply.github.com>  Sat, 26 Dec 2026 15:57:11 +1100
+
 openmediavault-hardwareinfo (8.0.1) stable; urgency=low
 
   * Arm boards, from the first forum reports (FriendlyElec CM3588,

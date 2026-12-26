@@ -201,7 +201,7 @@ class Fixtures(unittest.TestCase):
         self.assertEqual(inv["cpu"]["model"],
                          "Amlogic S905X3/S905D3/S905Y3 (4 x Cortex-A55)")
         self.assertEqual(inv["system"]["boot"], "devicetree")
-        self.assertEqual([g["name"] for g in inv["graphics"]], ["Arm Mali (Bifrost)"])
+        self.assertEqual([g["name"] for g in inv["graphics"]], ["Mali-G31"])
         ddr = [s for s in lv["sensors"] if s["chip"] == "ddr_thermal"]
         self.assertEqual((ddr[0]["group"], ddr[0]["device"]), ("memory", None))
 

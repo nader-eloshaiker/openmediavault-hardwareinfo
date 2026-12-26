@@ -239,6 +239,15 @@
    "power",
    "subsystem",
    "uevent"
+  ],
+  "/sys/firmware/devicetree/base": [
+   "#address-cells",
+   "#size-cells",
+   "chosen",
+   "compatible",
+   "cpus",
+   "memory@0",
+   "model"
   ]
  },
  "exists": {
@@ -726,7 +735,7 @@
    "Linux 6.12.122+deb13-arm64 xhci-hcd\n"
   ],
   "/sys/bus/usb/devices/usb2/maxchild": [
-   "4\n"
+   "1\n"
   ],
   "/sys/bus/usb/devices/usb2/product": [
    "xHCI Host Controller\n"
@@ -1071,8 +1080,29 @@
   "/sys/devices/system/cpu/vulnerabilities/vmscape": [
    "Not affected\n"
   ],
+  "/sys/firmware/devicetree/base/#address-cells": [
+   {
+    "b64": "AAAAAg=="
+   }
+  ],
+  "/sys/firmware/devicetree/base/#size-cells": [
+   {
+    "b64": "AAAAAg=="
+   }
+  ],
+  "/sys/firmware/devicetree/base/chosen/u-boot,version": [
+   "2024.04-armbian-2024.04-S2504\u0000"
+  ],
   "/sys/firmware/devicetree/base/compatible": [
    "hardkernel,odroid-hc4\u0000amlogic,sm1\u0000"
+  ],
+  "/sys/firmware/devicetree/base/memory@0/device_type": [
+   "memory\u0000"
+  ],
+  "/sys/firmware/devicetree/base/memory@0/reg": [
+   {
+    "b64": "AAAAAAAAAAAAAAAA8IAAAA=="
+   }
   ],
   "/sys/firmware/devicetree/base/model": [
    "Hardkernel ODROID-HC4\u0000"

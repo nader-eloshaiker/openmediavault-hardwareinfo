@@ -122,6 +122,16 @@ def odroid_hc4_armhf():
     d["cmds"]["lscpu -J"] = [[0, lscpu("armv8l")]]
     f[DT + "/model"] = ["Hardkernel ODROID-HC4\x00"]
     f[DT + "/compatible"] = ["hardkernel,odroid-hc4\x00amlogic,sm1\x00"]
+    f[DT + "/chosen/u-boot,version"] = ["2024.04-armbian-2024.04-S2504\x00"]
+    f[DT + "/#address-cells"] = [b64(cells(2))]
+    f[DT + "/#size-cells"] = [b64(cells(2))]
+    # A 4 GB board: the device tree shows only what is below the SoC's
+    # device addresses, about 3.8 GiB.
+    f[DT + "/memory@0/reg"] = [b64(cells(0, 0, 0, 0xf0800000))]
+    f[DT + "/memory@0/device_type"] = ["memory\x00"]
+    dirs[DT] = ["#address-cells", "#size-cells", "chosen", "compatible", "cpus",
+                "memory@0", "model"]
+    f["/sys/bus/usb/devices/usb2/maxchild"] = ["1\n"]
     dirs["/sys/class/drm"] = ["card0", "renderD128", "version"]
     dev = "/sys/devices/platform/soc/ffe40000.bus/ffe40000.gpu"
     real["/sys/class/drm/card0/device"] = dev

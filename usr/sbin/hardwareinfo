@@ -1043,12 +1043,31 @@ def soc_graphics_kind(driver, compatible, node):
     return "gpu"
 
 
+# The Mali model of SoCs whose GPU node gives only the family. The
+# mainline driver (panfrost, lima) does not say the model in sysfs.
+SOC_MALI = [
+    ("amlogic,sm1", "Mali-G31"), ("amlogic,g12a", "Mali-G31"),
+    ("amlogic,g12b", "Mali-G52"), ("amlogic,gxm", "Mali-T820"),
+    ("amlogic,gxl", "Mali-450"), ("amlogic,gxbb", "Mali-450"),
+    ("rockchip,rk3566", "Mali-G52"), ("rockchip,rk3568", "Mali-G52"),
+    ("rockchip,rk3399", "Mali-T860"), ("rockchip,rk3328", "Mali-450"),
+    ("rockchip,rk3288", "Mali-T760"), ("allwinner,sun50i-h616", "Mali-G31"),
+    ("allwinner,sun50i-h6", "Mali-T720"),
+]
+
+
 def soc_gpu_name(env, devpath, compatible, node):
-    """Mali-G610 where the vendor driver says it, else the GPU family."""
+    """Mali-G610 where the vendor driver says it, else the Mali model of
+    the SoC, else the GPU family."""
     info = clean(rd(env, devpath + "/gpuinfo"))
     m = re.match(r"^(Mali-[A-Z]?\d+)", info or "")
     if m:
         return m.group(1)
+    if any(c.startswith("arm,mali") for c in compatible):
+        board = dt_compatible(env)
+        for soc, model in SOC_MALI:
+            if soc in board:
+                return model
     for c in compatible:
         for prefix, name in GPU_FAMILIES:
             if c.startswith(prefix):

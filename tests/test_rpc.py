@@ -103,12 +103,23 @@ class Rpc(unittest.TestCase):
         self.assertIn("8 GiB on the board", overview)
         hc4 = self.results["synthetic-odroid-hc4-armhf"]["plain"]
         overview = json.dumps(hc4["getOverview"])
-        self.assertIn("Boot loader with device tree", overview)
+        self.assertIn("U-Boot 2024.04-armbian-2024.04-S2504, device tree", overview)
         self.assertNotIn("ARMv8 Processor", overview)
         modules = hc4["getMemoryModules"]
         self.assertEqual(len(modules), 1)
         self.assertIn("Soldered", modules[0]["slot"])
         self.assertIn("Memory temperature (ddr_thermal)", json.dumps(hc4["getMemoryLive"]))
+        self.assertIn("4 GiB on the board", overview)
+        self.assertIn("Mali-G31", overview)
+        self.assertEqual(modules[0]["size"], "4 GiB")
+        memory = json.dumps(hc4["getMemory"])
+        self.assertIn("4 GiB (the boot loader reports 3.8 GiB", memory)
+        usb = json.dumps(hc4["getUsb"])
+        self.assertIn("root hub, 1 port\"", usb)
+        system = {(r["group"], r["property"]): r["value"]["value"] for r in hc4["getSystem"]}
+        self.assertEqual(system[("Firmware", "Boot mode")],
+                         "Boot loader with device tree (no BIOS or UEFI)")
+        self.assertEqual(system[("Firmware", "Boot loader")], "U-Boot 2024.04-armbian-2024.04-S2504")
 
 
 if __name__ == "__main__":
