@@ -48,7 +48,9 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 		$this->registerMethod("getOverview");
 		$this->registerMethod("getFindings");
 		$this->registerMethod("getReport");
-		$this->registerMethod("getRecording");
+		// Only through OMV's /download route (download.php), which is
+		// what the Report page's button calls.
+		$this->registerMethod("getRecording", NULL, ["allowlist" => ["download"]]);
 		$this->registerMethod("getProcessor");
 		$this->registerMethod("getProcessorLive");
 		$this->registerMethod("getMemory");

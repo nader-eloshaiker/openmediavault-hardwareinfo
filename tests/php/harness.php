@@ -7,7 +7,10 @@
  */
 namespace OMV\Rpc {
 	abstract class ServiceAbstract {
-		protected function registerMethod($name) {}
+		public static $options = [];
+		protected function registerMethod($name, $method = NULL, $options = []) {
+			self::$options[$name] = $options;
+		}
 		protected function validateMethodContext($context, $roles) {
 			if (($context['role'] ?? 0) !== OMV_ROLE_ADMINISTRATOR) {
 				throw new \Exception("role not checked");
@@ -67,5 +70,6 @@ namespace {
 	} catch (\Exception $e) {
 		$out['role_checked'] = TRUE;
 	}
+	$out['method_options'] = \OMV\Rpc\ServiceAbstract::$options;
 	echo json_encode($out, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 }

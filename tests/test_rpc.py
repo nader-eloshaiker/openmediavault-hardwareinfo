@@ -87,6 +87,11 @@ class Rpc(unittest.TestCase):
         self.assertEqual(rec["filename"], "hardwareinfo-record.txt")
         self.assertEqual(rec["content"], RECORDING + "\n")
         self.assertEqual(rec["headers"]["Content-Type"], "text/plain")
+        # OMV refuses a method on download.php (HTTP 403) unless it is
+        # registered for that entry point.
+        options = self.results["qemu-arm64"]["method_options"]
+        self.assertEqual(options["getRecording"], {"allowlist": ["download"]})
+        self.assertEqual(options["getReport"], [])
 
     def test_report_has_no_private_data(self):
         for name, out in self.results.items():
