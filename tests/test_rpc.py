@@ -105,6 +105,29 @@ class Rpc(unittest.TestCase):
         self.assertIn("1 time on cores and 3 times on the package since boot", out)
         self.assertNotIn("1 times", out)
 
+    def test_forum_recordings(self):
+        cm = self.results["friendlyelec-cm3588-rk3588"]["plain"]["getReport"]
+        # 7.98 GiB from the boot loader prints as 8 GiB: no note.
+        self.assertIn("Installed | 8 GiB\n", cm)
+        self.assertNotIn("CPUs : Range", cm)
+        self.assertIn("CPUs 4-5: Range", cm)
+        hc4 = self.results["synthetic-odroid-hc4-armhf"]["plain"]["getReport"]
+        self.assertIn("the boot loader reports", hc4)
+        ax7 = self.results["geekom-ax7pro-ryzen9-7940hs"]["plain"]["getReport"]
+        self.assertIn("Integrated graphics | Radeon 780M (Phoenix1)", ax7)
+        self.assertNotIn("AMD AMD", ax7)
+        self.assertNotIn("Advanced Micro Devices Phoenix1", ax7)
+
+    def test_board_lanes_note(self):
+        def wired(data):
+            for d in data["inventory"]["pci"]:
+                if d["class_id"] == "0108":
+                    d["board_lanes"] = d["link_cap_width"] = 1
+            data["findings"] = [f for f in data["findings"] if f["code"] != "pcie_width"]
+        out = json.dumps(rpc("friendlyelec-cm3588-rk3588", wired)["plain"]["getPcie"])
+        self.assertIn("The board wires 1 lane to this slot", out)
+        self.assertNotIn("Uses 1 of 4 lanes", out)
+
     def test_report_has_no_private_data(self):
         for name, out in self.results.items():
             for variant in ("plain", "serials"):

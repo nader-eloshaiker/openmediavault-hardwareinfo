@@ -1,3 +1,21 @@
+openmediavault-hardwareinfo (8.0.6) stable; urgency=low
+
+  * Processor: clock ranges name their CPUs on Arm boards ("CPUs 4-5"),
+    where the kernel lists them with spaces. Found on a CM3588.
+  * PCIe: on Arm boards the lanes a slot is wired with come from the
+    device tree (num-lanes), so an M.2 slot with one lane is no longer
+    reported as a card on too few lanes. The PCIe page says how many
+    lanes the board gives the slot.
+  * Memory: no "boot loader reports" note when it reports the same size.
+  * Graphics: AMD integrated graphics take the name from the processor's
+    model string, such as "Radeon 780M (Phoenix1)".
+  * Names: "AMD" for "[AMD/ATI]" devices, and no repeated maker, such as
+    "AMD AMD IPU Device".
+  * Tests: real recordings of a FriendlyElec CM3588 and a GEEKOM AX7 Pro,
+    from forum testers.
+
+ -- Nader Eloshaiker <1904325+nader-eloshaiker@users.noreply.github.com>  Sun, 27 Dec 2026 08:54:16 +1100
+
 openmediavault-hardwareinfo (8.0.5) stable; urgency=low
 
   * Heat throttling: "1 time", not "1 times", on the Processor Live tab
