@@ -49,7 +49,7 @@ namespace {
 		"getMemory", "getMemoryModules", "getMemoryLive", "getGraphics", "getPcie",
 		"getStorageControllers", "getStorageDevices", "getNetwork", "getUsb",
 		"getSensors", "getSystem", "getOtherDevices", "getSummary", "getCoreBars",
-		"getGauges", "getSettings", "getReport"];
+		"getGauges", "getSettings", "getReport", "getRecording"];
 	$ctx = ["role" => OMV_ROLE_ADMINISTRATOR];
 	$out = [];
 	foreach ([FALSE, TRUE] as $serials) {

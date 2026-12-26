@@ -2143,7 +2143,19 @@ def main(argv):
             live(env, inv, cache=False)
         findings(inv, lv)
         raw = json.dumps(env.data, sort_keys=True).encode()
-        sys.stdout.write(base64.b64encode(gzip.compress(raw, 9)).decode() + "\n")
+        text = base64.b64encode(gzip.compress(raw, 9)).decode()
+        sys.stdout.write(text + "\n")
+        sys.stdout.flush()
+        if not sys.stdout.isatty() and sys.stderr.isatty():
+            # Output went to a file: say where, as the screen shows nothing.
+            target = os.path.realpath("/proc/self/fd/1")
+            where = target if target.startswith("/") and os.path.isfile(target) else None
+            sys.stderr.write(
+                "Recording done (%d characters), written to %s.\n"
+                "Attach that file to the hardware report form, or paste its text\n"
+                "into the form's \"Full recording\" box. The Report page of the\n"
+                "web interface can also download it.\n"
+                % (len(text), where or "the place you sent it to"))
         return 0
     env = Env()
     parts = [a for a in argv[2:] if not a.startswith("--")] or ["inventory"]
