@@ -589,6 +589,33 @@ def soc_name(compatible):
     return None
 
 
+def os_soc_name(env):
+    """The SoC as the kernel's socinfo driver names it, from
+    /sys/bus/soc/devices (Amlogic: family "Amlogic Meson", soc_id
+    "SM1 (S905X3)", shown as "Amlogic S905X3"). None where no driver gives a name. Never reads
+    serial_number."""
+    for dev in env.listdir("/sys/bus/soc/devices"):
+        base = "/sys/bus/soc/devices/" + dev
+        family = clean(rd(env, base + "/family"))
+        soc_id = clean(rd(env, base + "/soc_id"))
+        if not soc_id or (family or "").startswith("jep106") or soc_id.startswith("jep106"):
+            continue  # The Arm SMCCC SOC_ID: numbers only.
+        vendor = (family or "").split(" ")[0]
+        # "SM1 (S905X3)": the die, then the chip as sold. Show the chip.
+        m = re.match(r"^\S+ \(([^()]+)\)$", soc_id)
+        if m:
+            soc_id = m.group(1)
+        if vendor and vendor.lower() not in soc_id.lower():
+            return "%s %s" % (vendor, soc_id)
+        return soc_id
+    return None
+
+
+def detect_soc(env, compatible):
+    """The SoC: the kernel's name first, else from the device tree."""
+    return os_soc_name(env) or soc_name(compatible)
+
+
 def dt_compatible(env):
     raw = env.read("/sys/firmware/devicetree/base/compatible")
     return [c for c in (raw or "").split("\x00") if c]
@@ -676,7 +703,7 @@ def collect_cpu(env, dmi_records):
     }
     # Arm: the core types from the ID registers (or /proc/cpuinfo on a
     # 32-bit kernel), grouped.
-    types = {}
+    groups = {}
     fallback = cpuinfo_parts(cpuinfo)
     for n in online:
         midr = rint(env, "%s/cpu%d/regs/identification/midr_el1" % (base, n), 16)
@@ -686,17 +713,33 @@ def collect_cpu(env, dmi_records):
             impl, part = fallback[n]
         else:
             continue
-        name = ARM_PARTS.get(part) if impl == 0x41 else None
+        groups.setdefault((impl, part), []).append(n)
+    # lscpu (util-linux) names each core type, one "Model name" per type
+    # in the order of their first CPU, as the groups are. Its table is
+    # kept up to date by Debian; ours is only for when lscpu says nothing.
+    names = []
+    for k, v in fields:
+        if k == "Model name" and v not in names:
+            names.append(v)
+    if len(names) != len(groups) or not all(clean(n) for n in names):
+        names = [None] * len(groups)
+    types, sources = {}, set()
+    for (impl, part), os_name in zip(groups, names):
+        name = clean(os_name)
+        sources.add("lscpu" if name else "table")
+        if not name:
+            name = ARM_PARTS.get(part) if impl == 0x41 else None
         name = name or "%s 0x%03x" % (ARM_IMPLEMENTERS.get(impl, "0x%02x" % impl),
                                      part)
-        types.setdefault(name, []).append(n)
+        types.setdefault(name, []).extend(groups[(impl, part)])
     cpu["core_types"] = [{"name": k, "cpus": v} for k, v in types.items()]
-    cpu["soc"] = soc_name(dt_compatible(env))
+    cpu["core_names_from"] = sorted(sources)
+    cpu["soc"] = detect_soc(env, dt_compatible(env))
     if types and not cpu["arch"].startswith("x86"):
         # lscpu names only the first cluster ("Cortex-A55" on an RK3588
         # with 4 x A76 + 4 x A55), and a 32-bit kernel names no core at
         # all, so the core types win when they are known.
-        known = all(k in ARM_PARTS.values() for k in types)
+        known = all(not re.search(r" 0x[0-9a-f]{3}$", k) for k in types)
         grouped = " + ".join("%d x %s" % (len(v), k) for k, v in types.items())
         generic = not cpu["model"] or GENERIC_ARM_MODEL.match(cpu["model"])
         if known and (generic or len(types) > 1):
@@ -1056,6 +1099,27 @@ SOC_MALI = [
 ]
 
 
+def kernel_log_mali(env, device):
+    """The Mali model that panfrost or panthor logged at boot
+    ("panfrost ffe40000.gpu: mali-g31 id 0x7093 ..."). journalctl
+    returns only the matching lines, so nothing else of the log is read
+    or recorded. None if the journal no longer has the line."""
+    rc, out = env.run(["journalctl", "-k", "-b", "-o", "cat", "--no-pager",
+                       "-g", r"mali-[a-z]?[0-9]+ id 0x"])
+    if rc != 0 or not out:
+        return None
+    found = None
+    for line in out.splitlines():
+        m = re.search(r"\bmali-([a-z]?)(\d+) id 0x", line, re.I)
+        if not m:
+            continue
+        name = "Mali-%s%s" % (m.group(1).upper(), m.group(2))
+        if device and device in line:
+            return name
+        found = found or name
+    return found
+
+
 def soc_gpu_name(env, devpath, compatible, node):
     """Mali-G610 where the vendor driver says it, else the Mali model of
     the SoC, else the GPU family."""
@@ -1064,6 +1128,9 @@ def soc_gpu_name(env, devpath, compatible, node):
     if m:
         return m.group(1)
     if any(c.startswith("arm,mali") for c in compatible):
+        logged = kernel_log_mali(env, os.path.basename(env.realpath(devpath)))
+        if logged:
+            return logged
         board = dt_compatible(env)
         for soc, model in SOC_MALI:
             if soc in board:
@@ -1497,7 +1564,7 @@ def collect_system(env, smbios, records):
     model = env.read("/sys/firmware/devicetree/base/model")
     sysinfo["dt_model"] = clean(model)
     sysinfo["dt_compatible"] = dt_compatible(env)
-    sysinfo["soc"] = soc_name(sysinfo["dt_compatible"])
+    sysinfo["soc"] = detect_soc(env, sysinfo["dt_compatible"])
     sysinfo["uefi"] = env.isdir("/sys/firmware/efi")
     sysinfo["uboot"] = clean(env.read(
         "/sys/firmware/devicetree/base/chosen/u-boot,version"))

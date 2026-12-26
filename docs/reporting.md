@@ -41,7 +41,13 @@ the tests can replay your machine exactly. It also only reads.
 
 1. Log in to the NAS as root (at its keyboard, or with SSH).
 2. Run `hardwareinfo record --live > hardwareinfo-record.txt`.
-3. Attach `hardwareinfo-record.txt` to the issue.
+   If you log in as another user (Armbian, for example), run
+   `sudo hardwareinfo record --live > hardwareinfo-record.txt`.
+3. Attach `hardwareinfo-record.txt` to the issue. If you have no GitHub
+   account, attach it to a post in the forum thread.
+
+On an Arm board, the recording shows which names come from the kernel and
+which from the plugin's own tables, so the plugin can rely on the kernel.
 
 The recording blanks serials, UUIDs and MAC addresses before it writes the
 file. The file is compressed text (gzip in base64). To read it first, run

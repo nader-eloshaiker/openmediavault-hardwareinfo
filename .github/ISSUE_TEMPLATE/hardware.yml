@@ -7,8 +7,9 @@ body:
     attributes:
       value: |
         Thank you. The plugin is a beta: it was tested on two x86-64 NAS
-        models only, and on no Arm board. Reports from other machines are
-        how it gets better, also when only one small value is wrong.
+        models, and forum testers have tried a few Arm boards. Reports
+        from other machines are how it gets better, also when only one
+        small value is wrong.
 
         1. In OMV, open **Diagnostics › Hardware › Report**.
         2. Click the copy button, and paste the report below.
