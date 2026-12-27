@@ -1,3 +1,18 @@
+openmediavault-hardwareinfo (8.0.7) stable; urgency=low
+
+  * Processor: a stepping of 0 is shown ("6, 190, 0"), not dropped.
+  * Memory: "1 channel", not "1 channels", in the peak bandwidth.
+  * Disks: SATA links say "6.0 Gb/s" like the other rows, not "6.0 Gbps".
+  * System: no "<OUT OF SPEC>" chassis, no board maker twice, no
+    real-time clock name twice.
+  * PCIe: a firmware slot that names the host bridge is ignored.
+  * USB: HID devices are "Keyboard, mouse, UPS or other HID device", as
+    a UPS on USB is one.
+  * Tests: a real recording of a GMKtec NucBox G3 (Intel N100), from a
+    forum tester.
+
+ -- Nader Eloshaiker <1904325+nader-eloshaiker@users.noreply.github.com>  Sun, 27 Dec 2026 20:52:16 +1100
+
 openmediavault-hardwareinfo (8.0.6) stable; urgency=low
 
   * Processor: clock ranges name their CPUs on Arm boards ("CPUs 4-5"),
