@@ -271,6 +271,17 @@ class Fixtures(unittest.TestCase):
         self.assertEqual([m["size_mb"] for m in inv["memory"]["modules"]], [16384, 16384])
         self.assertEqual(found, [])
 
+    def test_gmktec_nucbox_g3(self):
+        # A real Intel N100 mini PC on a Proxmox kernel (forum, 8.0.6).
+        inv, lv, found = run("gmktec-nucbox-g3-n100")
+        cpu = inv["cpu"]
+        self.assertEqual((cpu["family"], cpu["model_id"], cpu["stepping"]), ("6", "190", "0"))
+        self.assertIsNone(inv["system"]["chassis_type"])         # "<OUT OF SPEC>"
+        self.assertEqual(inv["system"]["rtc"], ["rtc_cmos"])     # "rtc_cmos rtc_cmos"
+        host = [d for d in inv["pci"] if d["addr"] == "0000:00:00.0"][0]
+        self.assertIsNone(host["slot"])                          # firmware gives it "Slot 5"
+        self.assertEqual(sorted(f["code"] for f in found), ["nvme_slow_bridge", "nvme_slow_bridge"])
+
     def test_tables_when_os_is_silent(self):
         # lscpu names one type for two clusters: the table names both.
         inv, lv, found = run("synthetic-rk3588")

@@ -60,8 +60,14 @@ PLACEHOLDERS = {
     "o.e.m.", "oem", "0123456789", "123456789", "x.x", "type1productconfigid",
     "default", "n/a", "na", "undefined", "not present", "<bad index>",
     "-", "--", "base board product name", "base board manufacturer", "chassis manufacturer",
-    "chassis version", "sku", "invalid", "empty", "no asset tag",
+    "chassis version", "sku", "invalid", "empty", "no asset tag", "<out of spec>",
 }
+
+
+def number(value):
+    """A CPU family, model or stepping: 0 is a real value here."""
+    value = (value or "").strip()
+    return value if value.isdigit() else clean(value)
 
 
 def clean(value):
@@ -521,7 +527,9 @@ def path_ceiling(index, addr):
 
 def add_pci_paths(devices, slots):
     index = pci_index(devices)
-    slot_by_addr = {s["bus_addr"]: s for s in slots if s.get("bus_addr")}
+    # Some firmware gives a slot the host bridge's address (00:00.0).
+    slot_by_addr = {s["bus_addr"]: s for s in slots if s.get("bus_addr")
+                    and (index.get(s["bus_addr"]) or {}).get("class_id") != "0600"}
     for dev in devices:
         dev["bandwidth"] = bandwidth_mbs(dev["cur_speed"], dev["cur_width"])
         dev["max_bandwidth"] = bandwidth_mbs(dev["max_speed"], dev["max_width"])
@@ -728,9 +736,9 @@ def collect_cpu(env, dmi_records):
         "vendor": clean(first.get("Vendor ID")),
         "model": clean(info.get("model name")) or clean(first.get("Model name")),
         "bios_model": clean(first.get("BIOS Model name")),
-        "family": clean(first.get("CPU family")),
-        "model_id": clean(first.get("Model")),
-        "stepping": clean(first.get("Stepping")),
+        "family": number(first.get("CPU family")),
+        "model_id": number(first.get("Model")),
+        "stepping": number(first.get("Stepping")),
         "microcode": clean(info.get("microcode")),
         "threads": len(online) or None,
         "cores": len(cores) or None,
@@ -1621,8 +1629,9 @@ def collect_system(env, smbios, records):
     sysinfo["watchdog"] = [rd(env, "/sys/class/watchdog/%s/identity" % w)
                            for w in env.listdir("/sys/class/watchdog")
                            if re.match(r"^watchdog\d+$", w)]
-    sysinfo["rtc"] = [rd(env, "/sys/class/rtc/%s/name" % r)
-                      for r in env.listdir("/sys/class/rtc")]
+    # "rtc_cmos PNP0B00:00", but on some boards "rtc_cmos rtc_cmos".
+    sysinfo["rtc"] = [" ".join(dict.fromkeys((rd(env, "/sys/class/rtc/%s/name" % r) or "").split()))
+                      or None for r in env.listdir("/sys/class/rtc")]
     sysinfo["ipmi"] = bool(env.listdir("/sys/class/ipmi")) or env.exists("/dev/ipmi0")
     sysinfo["mei"] = bool(env.listdir("/sys/class/mei"))
     sysinfo["rng"] = clean(rd(env, "/sys/class/misc/hw_random/rng_current"))

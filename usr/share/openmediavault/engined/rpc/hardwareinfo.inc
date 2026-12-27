@@ -520,7 +520,8 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 			if (count($speeds) === 1) {
 				$speed = reset($speeds);
 				$this->add($rows, $g, gettext("Peak bandwidth (theory)"), sprintf(
-					gettext("%s (%d channels x %d MT/s x 8 bytes)"),
+					ngettext("%s (%d channel x %d MT/s x 8 bytes)",
+						"%s (%d channels x %d MT/s x 8 bytes)", (int)$mem['channels']),
 					$this->mbs($mem['channels'] * $speed * 8), $mem['channels'], $speed));
 			}
 		}
@@ -942,9 +943,10 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 				$sp = $disk['link']['speed'] ?? NULL;
 				if ($sp && preg_match('/^([\d.]+) Gbps/', $sp, $m)) {
 					$linkMbs = (float)$m[1] * 100;
-					$link = $sp . (!empty($disk['link']['limit']) &&
-						preg_match('/^[\d.]+ Gbps/', $disk['link']['limit']) ?
-						sprintf(gettext(" (port maximum %s)"), $disk['link']['limit']) : "");
+					// The kernel says "6.0 Gbps"; the other rows say "Gb/s".
+					$link = sprintf(gettext("%s Gb/s"), $m[1]) . (!empty($disk['link']['limit']) &&
+						preg_match('/^([\d.]+) Gbps/', $disk['link']['limit'], $lm) ?
+						sprintf(gettext(" (port maximum %s)"), sprintf(gettext("%s Gb/s"), $lm[1])) : "");
 				}
 				break;
 			case "nvme":
@@ -1109,7 +1111,7 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 				[$b['bus'] ?? 0, $b['root'] ? 0 : 1, $b['name']];
 		});
 		$classes = ["01" => gettext("Audio"), "02" => gettext("Communication"),
-			"03" => gettext("Keyboard, mouse or other input"), "06" => gettext("Camera"),
+			"03" => gettext("Keyboard, mouse, UPS or other HID device"), "06" => gettext("Camera"),
 			"07" => gettext("Printer"), "08" => gettext("Storage"), "09" => gettext("Hub"),
 			"0a" => gettext("Communication"), "0b" => gettext("Smart card"),
 			"0e" => gettext("Video"), "e0" => gettext("Wireless (for example Bluetooth)"),
@@ -1274,8 +1276,12 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 			$this->add($rows, $g, gettext("UUID"), $s['uuid'] ?? NULL);
 		}
 		$this->add($rows, $g, gettext("Chassis"), $s['chassis_type'] ?? NULL);
-		$this->add($rows, $g, gettext("Board"), trim(($s['board_vendor'] ?? "") . " " .
-			($s['board_name'] ?? "") . " " . ($s['board_version'] ?? "")) ?: NULL);
+		// No maker twice: "GMKtec" and "GMKtec" give "GMKtec".
+		$board = array_unique(array_filter([$s['board_vendor'] ?? NULL,
+			$s['board_name'] ?? NULL, $s['board_version'] ?? NULL], function($v) {
+				return $v !== NULL && $v !== "";
+			}));
+		$this->add($rows, $g, gettext("Board"), implode(" ", $board) ?: NULL);
 		if ($serials) {
 			$this->add($rows, $g, gettext("Board serial number"), $s['board_serial'] ?? NULL);
 		}

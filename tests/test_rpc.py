@@ -118,6 +118,16 @@ class Rpc(unittest.TestCase):
         self.assertNotIn("AMD AMD", ax7)
         self.assertNotIn("Advanced Micro Devices Phoenix1", ax7)
 
+    def test_gmktec_wording(self):
+        g3 = self.results["gmktec-nucbox-g3-n100"]["plain"]["getReport"]
+        self.assertIn("(1 channel x 3200 MT/s x 8 bytes)", g3)
+        self.assertIn("Family, model, stepping | 6, 190, 0", g3)
+        self.assertIn("| 6.0 Gb/s", g3)
+        self.assertNotIn("Gbps", g3)
+        self.assertIn("Board | GMKtec\n", g3)
+        self.assertNotIn("OUT OF SPEC", g3)
+        self.assertIn("CP1500 AVR UPS | Keyboard, mouse, UPS or other HID device", g3)
+
     def test_board_lanes_note(self):
         def wired(data):
             for d in data["inventory"]["pci"]:
@@ -133,7 +143,9 @@ class Rpc(unittest.TestCase):
             for variant in ("plain", "serials"):
                 report = out[variant]["getReport"]
                 self.assertNotRegex(report, r"\b([0-9a-f]{2}:){5}[0-9a-f]{2}\b")
-                self.assertNotIn("serial ", report.lower().replace("serial port", ""))
+                # PCI class and device names such as "Serial bus controller" are fine.
+                self.assertNotIn("serial ", report.lower().replace("serial port", "")
+                                 .replace("serial bus", ""))
 
     def test_qemu(self):
         out = self.results["qemu-arm64"]["plain"]
