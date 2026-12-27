@@ -1,3 +1,19 @@
+openmediavault-hardwareinfo (8.0.8) stable; urgency=low
+
+  * Graphics: Intel graphics (i915, xe) says how much of the time it is
+    awake, not "Busy". The driver gives only its RC6 sleep time, and a
+    program that holds the GPU open keeps it awake at 100 % while it
+    does nothing. A new row says how much it slept since boot.
+  * Findings: a note when Intel graphics has almost never slept over a
+    day or more, as that costs power.
+  * Dashboard: the graphics gauge is "Integrated graphics in use".
+  * Overview and Report: the plugin version, in "This plugin".
+  * Tests: real recordings of an Odroid HC4 (Amlogic S905X3, mainline
+    kernel) and of the CM3588 with its device tree lane count, from
+    forum testers.
+
+ -- Nader Eloshaiker <1904325+nader-eloshaiker@users.noreply.github.com>  Mon, 28 Dec 2026 08:12:52 +1100
+
 openmediavault-hardwareinfo (8.0.7) stable; urgency=low
 
   * Processor: a stepping of 0 is shown ("6, 190, 0"), not dropped.

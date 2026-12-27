@@ -224,13 +224,13 @@ write("dashboard.d", "hardwareinfo-gauge-cpu-temp.yaml",
       "    dataConfig:\n      - label: _(\"Temperature\")\n        prop: cpu_temp\n"
       "        backgroundColor: \"#4cd964\"\n")
 write("dashboard.d", "hardwareinfo-gauge-gpu.yaml",
-      WIDGET % ("8b6e4a19-3d7c-4f25-a9e1-6c0b2d8f4e73", "Integrated graphics busy",
-                "How busy the graphics part of the processor is.", 5000) +
+      WIDGET % ("8b6e4a19-3d7c-4f25-a9e1-6c0b2d8f4e73", "Integrated graphics in use",
+                "How busy the graphics part of the processor is. Intel graphics reports only how much of the time it is awake.", 5000) +
       "  type: chart\n  chart:\n    type: gauge\n    maxHeight: \"150px\"\n    min: 0\n"
       "    max: 100\n    displayValue: true\n    request:\n      service: HardwareInfo\n"
       "      method: getGauges\n    label:\n      formatter: template\n"
       "      formatterConfig: \"{% if value == value %}{{ value | tofixed(0) }} %{% else %}No reading{% endif %}\"\n"
-      "    dataConfig:\n      - label: _(\"Busy\")\n        prop: gpu_busy\n"
+      "    dataConfig:\n      - label: _(\"In use\")\n        prop: gpu_busy\n"
       "        backgroundColor: \"#5ac8fa\"\n")
 write("dashboard.d", "hardwareinfo-cpu-power.yaml",
       WIDGET % ("0d9c2e57-8a1f-4b63-9e4d-3b7f6a2c1e08", "Processor power",

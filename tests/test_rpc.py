@@ -128,6 +128,32 @@ class Rpc(unittest.TestCase):
         self.assertNotIn("OUT OF SPEC", g3)
         self.assertIn("CP1500 AVR UPS | Keyboard, mouse, UPS or other HID device", g3)
 
+    def test_intel_gpu_awake(self):
+        g3 = self.results["gmktec-nucbox-g3-n100"]["plain"]
+        report = g3["getReport"]
+        self.assertIn("| Awake (not in RC6 sleep) | 100 % of the time.", report)
+        self.assertIn("| Asleep since boot | 0.001 % of 122 hours", report)
+        self.assertNotIn("| Busy |", report)
+        self.assertIn("almost never sleeps", report)
+        self.assertEqual(g3["getGauges"]["gpu_busy"], 100.0)
+
+    def test_real_hc4(self):
+        hc4 = self.results["odroid-hc4-s905x3"]["plain"]["getReport"]
+        self.assertIn("Model | Hardkernel ODROID-HC4\n", hc4)
+        self.assertIn("Integrated graphics | Mali-G31\n", hc4)
+        self.assertIn("System on chip | Amlogic S905X3\n", hc4)
+        self.assertIn("OK | No problems found.", hc4)
+        cm = self.results["friendlyelec-cm3588-rk3588-dt-lanes"]["plain"]["getReport"]
+        self.assertIn("The board wires 1 lane to this slot", cm)
+
+    def test_plugin_version_row(self):
+        def version(data):
+            data["inventory"]["plugin_version"] = "8.0.8"
+        out = rpc("odroid-hc4-s905x3", version)["plain"]["getReport"]
+        self.assertIn("-- This plugin\n", out)
+        self.assertIn("  Version | 8.0.8\n", out)
+        self.assertNotIn("  Version |", self.results["odroid-hc4-s905x3"]["plain"]["getReport"])
+
     def test_board_lanes_note(self):
         def wired(data):
             for d in data["inventory"]["pci"]:
@@ -143,9 +169,10 @@ class Rpc(unittest.TestCase):
             for variant in ("plain", "serials"):
                 report = out[variant]["getReport"]
                 self.assertNotRegex(report, r"\b([0-9a-f]{2}:){5}[0-9a-f]{2}\b")
-                # PCI class and device names such as "Serial bus controller" are fine.
+                # PCI class and device names such as "Serial bus controller"
+                # and "Serial ATA Controller" are fine.
                 self.assertNotIn("serial ", report.lower().replace("serial port", "")
-                                 .replace("serial bus", ""))
+                                 .replace("serial bus", "").replace("serial ata", ""))
 
     def test_qemu(self):
         out = self.results["qemu-arm64"]["plain"]
