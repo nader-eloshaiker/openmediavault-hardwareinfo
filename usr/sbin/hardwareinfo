@@ -1661,6 +1661,15 @@ def installed(env, package):
     return env.exists("/var/lib/dpkg/info/%s.list" % package)
 
 
+def plugin_version(env):
+    """The installed version of this plugin, from dpkg. None when it runs
+    outside the package (a copied helper)."""
+    rc, out = env.run(["dpkg-query", "-W", "-f=${Version}",
+                       "openmediavault-hardwareinfo"])
+    out = clean(out) if rc == 0 else None
+    return out if out and re.match(r"^[\w.+~:-]+$", out) else None
+
+
 # ---------------------------------------------------------------- inventory
 
 def fingerprint(env):
@@ -1700,6 +1709,7 @@ def build_inventory(env):
     usb, tb = safe(errors, "usb", collect_usb, ([], []), env)
     inv = {
         "version": VERSION,
+        "plugin_version": safe(errors, "plugin version", plugin_version, None, env),
         "system": safe(errors, "system", collect_system, {}, env, smbios, records),
         "cpu": safe(errors, "cpu", collect_cpu, {}, env, records),
         "memory": safe(errors, "memory", collect_memory, {}, env, records),
@@ -1873,8 +1883,11 @@ def sample(env, inv):
     t = env.time()
     s = {"t": t, "stat": {}, "idle": {}, "rapl": {}, "disk": {}, "net": {},
          "rc6": {}}
-    for k, v in parse_stat(env.read("/proc/stat")).items():
+    stat = env.read("/proc/stat")
+    for k, v in parse_stat(stat).items():
         s["stat"][str(k)] = v
+    m = re.search(r"^btime (\d+)$", stat or "", re.M)
+    s["btime"] = int(m.group(1)) if m else None
     base = "/sys/devices/system/cpu"
     online = cpu_list(rd(env, base + "/online"))
     for n in online:
@@ -2048,9 +2061,17 @@ def live(env, inv, cache=True):
             m = re.match(r"^(\d+)", load or "")
             if m:
                 item["busy"] = int(m.group(1))
+        # Intel (i915, xe) gives no busy counter in sysfs, only the time
+        # the GPU spent in its RC6 sleep. The rest of the time it is
+        # awake, which is not the same as busy: a program that keeps the
+        # GPU open can hold it awake while it does nothing.
         a, b = new["rc6"].get(g["card"]), old["rc6"].get(g["card"])
         if a is not None and b is not None:
-            item["busy"] = round(max(0.0, min(100.0, 100.0 - 100.0 * (a - b) / (dt * 1000.0))), 1)
+            item["awake"] = round(max(0.0, min(100.0, 100.0 - 100.0 * (a - b) / (dt * 1000.0))), 1)
+            up = new["t"] - new["btime"] if new.get("btime") else None
+            if up and up > 0:
+                item["uptime_h"] = round(up / 3600.0, 1)
+                item["asleep_since_boot"] = round(max(0.0, min(100.0, 100.0 * a / (up * 1000.0))), 3)
         gpus.append(item)
     result["graphics"] = gpus
     result["sensors"] = read_sensors(env, inv)
@@ -2166,6 +2187,17 @@ def findings(inv, lv):
     if th.get("core") or th.get("package"):
         out.append({"code": "throttle", "level": "info",
                     "core": th.get("core"), "package": th.get("package")})
+    for g in (lv or {}).get("graphics", []):
+        # Asleep for under 1 % of the time over a day or more: something
+        # holds the GPU awake (or it really works all the time).
+        if g.get("asleep_since_boot") is not None and (g.get("uptime_h") or 0) >= 24 \
+                and g["asleep_since_boot"] < 1.0 and (g.get("awake") or 0) >= 99:
+            name = next((x.get("name") for x in inv.get("graphics", [])
+                         if x.get("card") == g["card"]), None)
+            out.append({"code": "gpu_awake", "level": "info", "card": g["card"],
+                        "name": name or g["card"],
+                        "uptime_h": g["uptime_h"],
+                        "asleep": g["asleep_since_boot"]})
     for s in (lv or {}).get("sensors", []):
         if s.get("chip") == "rpi_volt" and s.get("alarm"):
             out.append({"code": "undervoltage", "level": "warning"})

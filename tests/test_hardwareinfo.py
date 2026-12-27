@@ -280,7 +280,48 @@ class Fixtures(unittest.TestCase):
         self.assertEqual(inv["system"]["rtc"], ["rtc_cmos"])     # "rtc_cmos rtc_cmos"
         host = [d for d in inv["pci"] if d["addr"] == "0000:00:00.0"][0]
         self.assertIsNone(host["slot"])                          # firmware gives it "Slot 5"
-        self.assertEqual(sorted(f["code"] for f in found), ["nvme_slow_bridge", "nvme_slow_bridge"])
+        self.assertEqual(sorted(f["code"] for f in found),
+                         ["gpu_awake", "nvme_slow_bridge", "nvme_slow_bridge"])
+        # i915 gives only RC6 time: awake, not busy. The counter stayed
+        # at 5358 ms over 122 hours (the iGPU is passed to Plex).
+        gpu = lv["graphics"][0]
+        self.assertNotIn("busy", gpu)
+        self.assertEqual(gpu["awake"], 100.0)
+        self.assertLess(gpu["asleep_since_boot"], 0.01)
+        awake = [f for f in found if f["code"] == "gpu_awake"][0]
+        self.assertEqual((awake["name"], round(awake["uptime_h"])), (inv["graphics"][0]["name"], 122))
+
+    def test_gpu_awake_needs_a_day(self):
+        inv, lv, found = run("gmktec-nucbox-g3-n100")
+        lv["graphics"][0]["uptime_h"] = 3.0
+        self.assertNotIn("gpu_awake", codes(hw.findings(inv, lv)))
+
+    def test_hc4_recording(self):
+        # A real Odroid HC4 on a mainline Armbian kernel (forum, 8.0.6):
+        # the OS names the SoC, the cores and the Mali, no table needed.
+        inv, lv, found = run("odroid-hc4-s905x3")
+        self.assertEqual(inv["cpu"]["soc"], "Amlogic S905X3")
+        self.assertEqual(hw.os_soc_name(fixture("odroid-hc4-s905x3")), "Amlogic S905X3")
+        self.assertEqual(inv["cpu"]["core_names_from"], ["lscpu"])
+        self.assertEqual(hw.kernel_log_mali(fixture("odroid-hc4-s905x3"), None), "Mali-G31")
+        self.assertEqual([g["name"] for g in inv["graphics"] if g["kind"] == "gpu"], ["Mali-G31"])
+        self.assertEqual(found, [])
+
+    def test_cm3588_dt_lanes_recording(self):
+        # The same CM3588 on 8.0.7: num-lanes is in the recording.
+        inv, lv, found = run("friendlyelec-cm3588-rk3588-dt-lanes")
+        nvme = [d for d in inv["pci"] if d["class_id"] == "0108"][0]
+        self.assertEqual((nvme["board_lanes"], nvme["link_cap_width"], nvme["max_width"]), (1, 1, 4))
+        self.assertEqual(found, [])
+
+    def test_plugin_version(self):
+        self.assertIsNone(hw.plugin_version(fixture("odroid-hc4-s905x3")))
+        with open(os.path.join(FIXTURES, "odroid-hc4-s905x3.json")) as f:
+            data = json.load(f)
+        data["cmds"]["dpkg-query -W -f=${Version} openmediavault-hardwareinfo"] = [[0, "8.0.8"]]
+        self.assertEqual(hw.plugin_version(hw.Replay(data)), "8.0.8")
+        data["cmds"]["dpkg-query -W -f=${Version} openmediavault-hardwareinfo"] = [[0, "8.0.8; rm"]]
+        self.assertIsNone(hw.plugin_version(hw.Replay(data)))
 
     def test_tables_when_os_is_silent(self):
         # lscpu names one type for two clusters: the table names both.

@@ -5,8 +5,8 @@ data:
   permissions:
     role:
       - admin
-  title: _("Integrated graphics busy")
-  description: _("How busy the graphics part of the processor is.")
+  title: _("Integrated graphics in use")
+  description: _("How busy the graphics part of the processor is. Intel graphics reports only how much of the time it is awake.")
   reloadPeriod: 5000
   type: chart
   chart:
@@ -22,6 +22,6 @@ data:
       formatter: template
       formatterConfig: "{% if value == value %}{{ value | tofixed(0) }} %{% else %}No reading{% endif %}"
     dataConfig:
-      - label: _("Busy")
+      - label: _("In use")
         prop: gpu_busy
         backgroundColor: "#5ac8fa"
