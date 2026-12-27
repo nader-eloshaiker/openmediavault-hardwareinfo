@@ -96,7 +96,7 @@ Live:
 
 Shown only for a GPU inside the CPU or SoC. Discrete cards appear only on the PCIe tab (decision D3).
 
-- Intel (`i915`): model, driver, current, actual, minimum, maximum and boost frequency; awake share from RC6 residency (not a busy share: a program that holds the GPU open keeps it awake), and the share asleep since boot; connected display outputs; render node present ("hardware video transcoding available").
+- Intel (`i915`): model, driver, current, actual, minimum, maximum and boost frequency; awake share from the change in RC6 residency over the live interval (not a busy share: a program that holds the GPU open keeps it awake; no total since boot, as the gen9 counter wraps about every 1.5 hours unseen); connected display outputs; render node present ("hardware video transcoding available").
 - Intel (`xe`, newer chips): the same values from the `xe` sysfs files.
 - AMD APU (`amdgpu`): busy share, shader and memory clock levels, temperature, power, shared memory size.
 - ARM (`panfrost`, `panthor`, `lima`, `v3d`): model and frequency from devfreq, load where devfreq reports it.

@@ -1,3 +1,13 @@
+openmediavault-hardwareinfo (8.0.9) stable; urgency=low
+
+  * Graphics: no "Asleep since boot" row and no note that Intel graphics
+    almost never sleeps. On older Intel graphics (such as the J4125) the
+    sleep counter wraps about every 1.5 hours, and the kernel misses the
+    wraps when nothing reads it, so the total since boot is too low. The
+    "Awake" row stays; it uses only a short interval.
+
+ -- Nader Eloshaiker <1904325+nader-eloshaiker@users.noreply.github.com>  Mon, 28 Dec 2026 09:04:23 +1100
+
 openmediavault-hardwareinfo (8.0.8) stable; urgency=low
 
   * Graphics: Intel graphics (i915, xe) says how much of the time it is

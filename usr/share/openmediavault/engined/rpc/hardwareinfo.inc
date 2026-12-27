@@ -814,11 +814,6 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 					sprintf(gettext("%s %% of the time. Intel graphics reports only this, not how busy it is."),
 					$this->num($l['awake'], 0)), $l['awake']);
 			}
-			if (isset($l['asleep_since_boot'])) {
-				$rows[] = $this->gpuRow($name, gettext("Asleep since boot"),
-					sprintf(gettext("%s %% of %s hours"), $this->num($l['asleep_since_boot'],
-					$l['asleep_since_boot'] < 0.1 ? 3 : 1), $this->num($l['uptime_h'], 0)));
-			}
 			foreach ($this->live()['power'] ?? [] as $p) {
 				if (($p['name'] ?? "") === "uncore" && isset($p['watts'])) {
 					$rows[] = $this->gpuRow($name, gettext("Power"), sprintf(gettext("%s W"), $this->num($p['watts'], 2)));
@@ -1581,10 +1576,6 @@ class OMVRpcServiceHardwareInfo extends \OMV\Rpc\ServiceAbstract
 		case "sensor_hot":
 			return [sprintf(gettext("%s is at its critical temperature."), trim($f['chip'] . " " . ($f['label'] ?? ""))),
 				sprintf(gettext("%s, limit %s."), $this->celsius($f['value']), $this->celsius($f['crit']))];
-		case "gpu_awake":
-			return [sprintf(gettext("%s almost never sleeps."), $f['name']),
-				sprintf(gettext("It was in its power-saving sleep (RC6) for %s %% of the %s hours since boot. If nothing uses it all the time, a program that keeps the graphics device open (for example a media server in a container) may hold it awake. This costs power."),
-				$this->num($f['asleep'], $f['asleep'] < 0.1 ? 3 : 1), $this->num($f['uptime_h'], 0))];
 		case "sata_slow":
 			return [sprintf(gettext("%s links at %s."), $f['disk'], $f['speed']),
 				sprintf(gettext("The port can do %s. The disk, the cable or the backplane may limit it."), $f['limit'])];

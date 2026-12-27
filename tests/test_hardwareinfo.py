@@ -280,21 +280,14 @@ class Fixtures(unittest.TestCase):
         self.assertEqual(inv["system"]["rtc"], ["rtc_cmos"])     # "rtc_cmos rtc_cmos"
         host = [d for d in inv["pci"] if d["addr"] == "0000:00:00.0"][0]
         self.assertIsNone(host["slot"])                          # firmware gives it "Slot 5"
-        self.assertEqual(sorted(f["code"] for f in found),
-                         ["gpu_awake", "nvme_slow_bridge", "nvme_slow_bridge"])
+        self.assertEqual(sorted(f["code"] for f in found), ["nvme_slow_bridge", "nvme_slow_bridge"])
         # i915 gives only RC6 time: awake, not busy. The counter stayed
-        # at 5358 ms over 122 hours (the iGPU is passed to Plex).
+        # at 5358 ms over the sample (the iGPU is passed to Plex).
         gpu = lv["graphics"][0]
         self.assertNotIn("busy", gpu)
         self.assertEqual(gpu["awake"], 100.0)
-        self.assertLess(gpu["asleep_since_boot"], 0.01)
-        awake = [f for f in found if f["code"] == "gpu_awake"][0]
-        self.assertEqual((awake["name"], round(awake["uptime_h"])), (inv["graphics"][0]["name"], 122))
-
-    def test_gpu_awake_needs_a_day(self):
-        inv, lv, found = run("gmktec-nucbox-g3-n100")
-        lv["graphics"][0]["uptime_h"] = 3.0
-        self.assertNotIn("gpu_awake", codes(hw.findings(inv, lv)))
+        # No total since boot: on gen9 the counter wraps unseen.
+        self.assertNotIn("asleep_since_boot", gpu)
 
     def test_hc4_recording(self):
         # A real Odroid HC4 on a mainline Armbian kernel (forum, 8.0.6):

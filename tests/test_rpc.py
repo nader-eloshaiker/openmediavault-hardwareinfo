@@ -132,9 +132,9 @@ class Rpc(unittest.TestCase):
         g3 = self.results["gmktec-nucbox-g3-n100"]["plain"]
         report = g3["getReport"]
         self.assertIn("| Awake (not in RC6 sleep) | 100 % of the time.", report)
-        self.assertIn("| Asleep since boot | 0.001 % of 122 hours", report)
         self.assertNotIn("| Busy |", report)
-        self.assertIn("almost never sleeps", report)
+        self.assertNotIn("Asleep since boot", report)
+        self.assertNotIn("almost never sleeps", report)
         self.assertEqual(g3["getGauges"]["gpu_busy"], 100.0)
 
     def test_real_hc4(self):

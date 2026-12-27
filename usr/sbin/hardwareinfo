@@ -1883,11 +1883,8 @@ def sample(env, inv):
     t = env.time()
     s = {"t": t, "stat": {}, "idle": {}, "rapl": {}, "disk": {}, "net": {},
          "rc6": {}}
-    stat = env.read("/proc/stat")
-    for k, v in parse_stat(stat).items():
+    for k, v in parse_stat(env.read("/proc/stat")).items():
         s["stat"][str(k)] = v
-    m = re.search(r"^btime (\d+)$", stat or "", re.M)
-    s["btime"] = int(m.group(1)) if m else None
     base = "/sys/devices/system/cpu"
     online = cpu_list(rd(env, base + "/online"))
     for n in online:
@@ -2067,11 +2064,11 @@ def live(env, inv, cache=True):
         # GPU open can hold it awake while it does nothing.
         a, b = new["rc6"].get(g["card"]), old["rc6"].get(g["card"])
         if a is not None and b is not None:
+            # Only the change over this short interval counts: older GPUs
+            # (gen9, such as the J4125) have a 32-bit counter that wraps
+            # about every 1.5 hours, and the kernel misses the wraps when
+            # nothing reads it, so the total since boot is too low.
             item["awake"] = round(max(0.0, min(100.0, 100.0 - 100.0 * (a - b) / (dt * 1000.0))), 1)
-            up = new["t"] - new["btime"] if new.get("btime") else None
-            if up and up > 0:
-                item["uptime_h"] = round(up / 3600.0, 1)
-                item["asleep_since_boot"] = round(max(0.0, min(100.0, 100.0 * a / (up * 1000.0))), 3)
         gpus.append(item)
     result["graphics"] = gpus
     result["sensors"] = read_sensors(env, inv)
@@ -2187,17 +2184,6 @@ def findings(inv, lv):
     if th.get("core") or th.get("package"):
         out.append({"code": "throttle", "level": "info",
                     "core": th.get("core"), "package": th.get("package")})
-    for g in (lv or {}).get("graphics", []):
-        # Asleep for under 1 % of the time over a day or more: something
-        # holds the GPU awake (or it really works all the time).
-        if g.get("asleep_since_boot") is not None and (g.get("uptime_h") or 0) >= 24 \
-                and g["asleep_since_boot"] < 1.0 and (g.get("awake") or 0) >= 99:
-            name = next((x.get("name") for x in inv.get("graphics", [])
-                         if x.get("card") == g["card"]), None)
-            out.append({"code": "gpu_awake", "level": "info", "card": g["card"],
-                        "name": name or g["card"],
-                        "uptime_h": g["uptime_h"],
-                        "asleep": g["asleep_since_boot"]})
     for s in (lv or {}).get("sensors", []):
         if s.get("chip") == "rpi_volt" and s.get("alarm"):
             out.append({"code": "undervoltage", "level": "warning"})
