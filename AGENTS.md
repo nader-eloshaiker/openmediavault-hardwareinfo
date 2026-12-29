@@ -10,9 +10,10 @@ openmediavault-hardwareinfo: an OpenMediaVault 8 plugin that shows the hardware 
 4. **Read only**: the helper never changes hardware, never loads a driver (D4: hint only) and never wakes a disk. No `smartctl`, no `hdparm`, never read the `drivetemp` hwmon chip. Only drivers in the Debian kernel; no packaged drivers.
 5. **No overlap with hardware-specific plugins**: graphics cards are listed on the PCIe page only (D3; NVIDIA belongs to openmediavault-nvidiamanagement); the QNAP EC chips (`qnap8528`, `qm2`) are hidden when openmediavault-qnap is installed (D2).
 6. **Serial numbers and MAC addresses** are hidden unless the setting shows them (D5); the Report page never contains them.
-7. **Versions are PEP 440** (`8.0.N`). New config fields need a version bump and a confdb migration. Defaults live only in the datamodel. Never create locale files.
+7. **Versions are PEP 440** (`8.0.N`). New config fields need a confdb migration named after the next version (the version in `.release-please-manifest.json` plus one in the last place); release-please makes the version bump. Defaults live only in the datamodel. Never create locale files.
 8. **The test NAS is shared and may be mid-change**: read its terminal before typing, start read-only, and ask the owner before installing anything or changing its configuration. Never touch the owner's production NAS beyond read-only use.
 9. Run `make test` before every build. The workbench YAML is generated: edit `tools/gen-workbench.py`, run `make workbench`, commit both.
+10. **Releases come from release-please** ([docs/releasing.md](docs/releasing.md)). Title every pull request as a conventional commit (`feat:`, `fix(scope):`, `docs:`, `test:`, `ci:`, `chore:` ...): it is squash-merged under that title, and the CI job `pr-title` refuses any other. Only `feat:` and `fix:` (and `perf:`, `revert:`) make a release, and their titles become the release notes, so write them for the NAS owner; give a change that leaves the installed package as it was another type. Never bump the version, write `CHANGELOG.md` or a `debian/changelog` entry, edit `.release-please-manifest.json` or `version.txt`, or push a tag by hand: release-please's pull request `chore: release <version>` carries all of them, and merging it releases, with the owner's OK. CI releases only a tag on a commit of `main`.
 
 ## Layout
 
