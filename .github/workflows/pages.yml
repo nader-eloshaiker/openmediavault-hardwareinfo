@@ -84,6 +84,18 @@ jobs:
           [ -n "$tag" ] || { echo "There is no release yet." >&2; exit 1; }
           echo "Release $tag"
           release="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets)"
+          # Sign only a release that CI made from a commit on main: its tag
+          # is on main and CI uploaded every file. A release or a file that
+          # a person's token added fails here (docs: "The token").
+          sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)"
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$sha" --jq .status)"
+          case "$status" in
+            identical | behind) ;;
+            *) echo "::error::Release $tag ($sha) is not on main ($status): not signed." >&2; exit 1 ;;
+          esac
+          others="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" \
+            --jq '[.assets[] | select(.uploader.login != "github-actions[bot]") | .name] | join(", ")')"
+          [ -z "$others" ] || { echo "::error::Release $tag has files CI did not upload: $others" >&2; exit 1; }
           wanted="$(jq -r '.assets[].name | select(endswith(".deb"))' <<< "$release" | sort)"
           [ -n "$wanted" ] || { echo "The latest release has no packages." >&2; exit 1; }
           jq -r '.assets[] | select(.name | endswith(".deb"))
