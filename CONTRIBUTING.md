@@ -26,6 +26,11 @@ make docker-deb   # build the .deb in Docker (any OS)
 - A new machine gets a fixture in `tests/fixtures/`, recorded with
   `hardwareinfo record` and checked for private data.
 - Versions are PEP 440: `8.0.N`.
+- Title the pull request as a [conventional commit](https://www.conventionalcommits.org)
+  (`feat: ...`, `fix: ...`, `docs: ...`, `chore: ...`, with an optional
+  scope). It is squash-merged under that title, and release-please makes
+  the version and the release notes from it, so write `feat` and `fix`
+  titles for the NAS owner. CI checks the title.
 - `main` is protected: every change reaches it through a pull request,
   and CI must pass first. Pull requests are squashed.
 - Don't include host names, IP addresses, serials or MAC addresses in

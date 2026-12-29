@@ -2,21 +2,53 @@
 
 Maintainer notes; excluded from the website.
 
-1. Add a `debian/changelog` entry with the new version (PEP 440,
-   `8.0.N`), and a confdb migration if a config field was added.
-2. `make test`, `make docker-deb`, install on a test NAS and check the pages.
-3. Merge to `main` through a pull request, then
-   `git tag -a v<version> -m "..." && git push origin v<version>`.
-4. CI checks that the tag matches `debian/changelog`, builds, and
-   publishes the GitHub release with the `.deb`, `SHA256SUMS` and a build
-   attestation. While `PRERELEASE: 'true'` is set in `ci.yml`, the release
-   is a pre-release with "(beta)" in its title.
-5. The release job starts `pages.yml` on `main` with its run ID. Pages
-   rebuilds the website and the signed apt repository from that run's
-   artifact, and signs the packages only if they match the SHA-256 GitHub
-   recorded for the release assets. Check that
-   <https://nader-eloshaiker.github.io/openmediavault-hardwareinfo/apt/Packages>
-   lists the new version a few minutes later.
+Releases come from `main` through release-please (owner, 2026-12-29).
+
+1. **Title every pull request as a conventional commit.** It is
+   squash-merged under its title, and release-please reads that title;
+   the CI job `pr-title` refuses any other.
+   - `feat:` and `fix:` make a release, and their titles are its notes:
+     the `debian/changelog` entry. Use them only for changes to files the plugin installs, and write them
+     for the NAS owner.
+   - `docs:`, `test:`, `build:`, `ci:`, `refactor:`, `style:` and `chore:`
+     make no release.
+2. **release-please keeps the release pull request.** After each push to
+   `main`, `release-please.yml` opens or updates `chore: release 8.0.N`.
+   Every release raises the last number by one. It holds the version
+   (`.release-please-manifest.json`, `version.txt`), the notes
+   (`CHANGELOG.md`) and the `debian/changelog` entry, which the workflow
+   writes on the pull request's branch with `tools/release-changelog.py`,
+   dated never earlier than the entry before it. Edit the entry's words
+   on that branch just before merging if they need it: release-please
+   rewrites the branch whenever `main` moves.
+3. **Merge the release pull request.** release-please tags the merge
+   commit `v8.0.N` and creates a **draft** release. The tag's CI run
+   checks the tag against `debian/changelog`, builds the package, adds it
+   to the draft and publishes it. If that run does not start, run
+   `gh workflow run ci.yml --ref v8.0.N`.
+
+release-please runs with the secret `RELEASE_PLEASE_TOKEN`, a
+fine-grained personal access token of the owner with **Contents** and
+**Pull requests** set to read and write on this repository. The workflow
+token cannot do it: a pull request it opens runs no checks, so `build`
+never passes, and only an admin may create a `v*` tag (ruleset "release
+tags"). Without the secret the workflow does nothing, and a tag pushed by
+an admin still releases as before; then set
+`.release-please-manifest.json` to that version in the next pull request.
+
+A pull request that adds a config field brings its confdb migration,
+named after the next version (the manifest's version plus one in the
+last place). Before merging the release pull request: `make test`,
+`make docker-deb`, and install its build on a test NAS to check the
+pages. While `PRERELEASE: 'true'` is set in `ci.yml`, the release is a
+pre-release with "(beta)" in its title.
+
+The release job starts `pages.yml` on `main` with its run ID. Pages
+rebuilds the website and the signed apt repository from that run's
+artifact, and signs the packages only if they match the SHA-256 GitHub
+recorded for the release assets. Check that
+<https://nader-eloshaiker.github.io/openmediavault-hardwareinfo/apt/Packages>
+lists the new version a few minutes later.
 
 Installed boxes see the new version in **System › Update Management**
 only if its version is higher than the installed one: a rebuilt package

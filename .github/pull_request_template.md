@@ -9,6 +9,8 @@ checked. Leave out host names, IP addresses, serials and MAC addresses. -->
 
 ## Checklist
 
+- [ ] The title is a conventional commit (`feat:`, `fix:`, `docs:`, ...);
+      `feat` and `fix` titles are the release notes
 - [ ] `make test` passes
 - [ ] Every new RPC method checks for the administrator role
 - [ ] Every table column names a cell template; names from hardware only in `text` cells
