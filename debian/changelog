@@ -1,3 +1,10 @@
+openmediavault-hardwareinfo (8.0.10) stable; urgency=low
+
+  * Live charts of temperature, power and graphics; needs OpenMediaVault
+    8.10 or later (#19).
+
+ -- Nader Eloshaiker <1904325+nader-eloshaiker@users.noreply.github.com>  Sat, 02 Jan 2027 10:39:05 +0000
+
 openmediavault-hardwareinfo (8.0.9) stable; urgency=low
 
   * Graphics: no "Asleep since boot" row and no note that Intel graphics
