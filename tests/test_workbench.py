@@ -107,6 +107,26 @@ class Workbench(unittest.TestCase):
             ids += re.findall(r"(?:stateId|  id): ([0-9a-f-]{36})", read(path))
         self.assertEqual(len(ids), len(set(ids)))
 
+    def test_dashboard_widgets(self):
+        """OMV 8.10 format: each widget names its data once, in dataSource;
+        the ids users have chosen never change; live charts poll at most
+        every 5 s with 1 to 4 series; the package needs OMV 8.10."""
+        kept = {"c4f1a8e2-7d3b-4e96-a05c-2b9e6d1f8a37", "e7b2c591-4a6f-4d08-9e3b-8c1d5f2a7e60",
+                "2a9d7f3c-1e5b-4c80-b6d4-9f0e3a7c2b58", "5f3b8d21-6c4a-4e97-8b0d-1a7e9c2f5d36",
+                "8b6e4a19-3d7c-4f25-a9e1-6c0b2d8f4e73", "0d9c2e57-8a1f-4b63-9e4d-3b7f6a2c1e08"}
+        ids = set()
+        for path in files("dashboard.d"):
+            text = read(path)
+            ids.add(re.search(r"^  id: (\S+)$", text, re.M).group(1))
+            self.assertEqual(len(re.findall(r"^  dataSource:$", text, re.M)), 1, path)
+            self.assertNotRegex(text, r"^\s+(request|store):$", path)
+            if "type: livechart" in text:
+                self.assertGreaterEqual(int(re.search(r"reloadPeriod: (\d+)", text).group(1)), 5000)
+                self.assertIn(len(re.findall(r"^      - prop: ", text, re.M)), range(1, 5), path)
+        self.assertLessEqual(kept, ids)
+        with open(os.path.join(ROOT, "debian", "control"), encoding="utf-8") as f:
+            self.assertIn("openmediavault (>= 8.10.0)", f.read())
+
     def test_methods_exist(self):
         rpc = read(RPC)
         registered = set(re.findall(r'registerMethod\("(\w+)"\)', rpc))

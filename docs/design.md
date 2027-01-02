@@ -162,6 +162,9 @@ Admin only, polled only while the dashboard is open.
 3. CPU package power and temperature (two gauges).
 4. Integrated GPU in use (gauge: busy where the driver counts it, awake on Intel), only when one exists.
 5. Findings (list), so a bottleneck is seen without opening the page.
+6. Live charts of the last five minutes (OMV 8.10 `livechart`): processor temperature, processor power, integrated GPU in use. They read the same `getGauges` call as the gauges.
+
+The widgets use OMV 8.10's `dataSource` key, so the package depends on openmediavault 8.10.0 or later. Widget ids never change: the classic UI and Atrium UI keep the user's choice by id.
 
 ## 5. Architecture
 
@@ -171,7 +174,7 @@ Admin only, polled only while the dashboard is open.
 - Nothing runs when nobody looks at the page or the dashboard.
 - Root is needed for dmidecode and RAPL. RAPL stays root-only on purpose (it is a side channel); the plugin does not change its permissions.
 - Security as in the sibling plugins: every method `OMV_ROLE_ADMINISTRATOR`; every datatable column names a cell template, device names from hardware use `text`; no user input reaches a shell; `escapeshellarg()` on every argument.
-- Packaging: `Depends: openmediavault (>= 8), python3, dmidecode, pciutils, usbutils, ethtool`. `Suggests: vainfo`. All in Debian main. `Architecture: all`.
+- Packaging: `Depends: openmediavault (>= 8.10.0), python3, dmidecode, pciutils, usbutils, ethtool`. `Suggests: vainfo`. All in Debian main. `Architecture: all`.
 - Tests: unit tests on sanitised sysfs and tool output from the two reference NAS and the Arm test VM; fixtures without serials or MACs.
 
 ## 6. Open decisions

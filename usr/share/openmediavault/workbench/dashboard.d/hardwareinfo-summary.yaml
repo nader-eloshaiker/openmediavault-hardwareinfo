@@ -11,6 +11,12 @@ data:
   title: _("Hardware")
   description: _("The machine, processor, memory and integrated graphics.")
   reloadPeriod: 600000
+  dataSource:
+    kind: datastore
+    proxy:
+      service: HardwareInfo
+      get:
+        method: getSummary
   type: datatable
   datatable:
     hasHeader: false
@@ -26,8 +32,3 @@ data:
         sortable: false
         cellTemplateName: text
     sorters: []
-    store:
-      proxy:
-        service: HardwareInfo
-        get:
-          method: getSummary

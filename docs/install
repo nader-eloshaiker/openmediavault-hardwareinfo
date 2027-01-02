@@ -59,6 +59,9 @@ main() {
         8.*) ;;
         *) die "This plugin needs OpenMediaVault 8 (this machine has $omv)." ;;
     esac
+    # The dashboard widgets use the format of openmediavault 8.10.
+    dpkg --compare-versions "$omv" ge 8.10.0 ||
+        die "This plugin needs OpenMediaVault 8.10 or later (this machine has $omv). Update it in System > Update Management first."
     command -v wget > /dev/null || die "wget is missing: run 'apt-get install wget' first."
 
     # The package ships these same files. Put them in place first, so apt

@@ -8,11 +8,12 @@ data:
   title: _("Processor power")
   description: _("The power the processor package draws now (RAPL), where the processor reports it.")
   reloadPeriod: 5000
+  dataSource:
+    kind: request
+    service: HardwareInfo
+    method: getGauges
   type: value
   value:
     icon: "mdi:flash"
     title: _("Processor power")
     value: "{% if cpu_power %}{{ cpu_power }} W{% else %}No reading{% endif %}"
-    request:
-      service: HardwareInfo
-      method: getGauges

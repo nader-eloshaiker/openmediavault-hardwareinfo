@@ -1,0 +1,26 @@
+version: "1.0"
+type: dashboard-widget
+data:
+  id: c3f85d07-1dd2-49c1-b0b7-3749da7d90a0
+  permissions:
+    role:
+      - admin
+  title: _("Processor temperature, last 5 minutes")
+  description: _("The processor package temperature as it changes.")
+  reloadPeriod: 5000
+  dataSource:
+    kind: request
+    service: HardwareInfo
+    method: getGauges
+  type: livechart
+  livechart:
+    series:
+      - prop: cpu_temp
+        label: _("Temperature")
+        color: "#4cd964"
+    chart:
+      window: 300
+      min: 0
+      max: 100
+      ticks:
+        value: '{{ value | tofixed(0) }} °C'

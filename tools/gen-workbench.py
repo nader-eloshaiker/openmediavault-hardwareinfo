@@ -190,53 +190,87 @@ write("route.d", "diagnostics.hardware.yaml",
 WIDGET = ("version: \"1.0\"\ntype: dashboard-widget\ndata:\n  id: %s\n"
           "  permissions:\n    role:\n      - admin\n  title: _(\"%s\")\n"
           "  description: _(\"%s\")\n  reloadPeriod: %d\n")
+# openmediavault 8.10 reads a widget's data from `dataSource` (debian/control
+# needs openmediavault >= 8.10.0). Widget ids never change: the classic UI
+# and Atrium UI keep the user's chosen widgets by id.
+GAUGES = ("  dataSource:\n    kind: request\n    service: HardwareInfo\n"
+          "    method: getGauges\n")
+
+
+def store(method):
+    return ("  dataSource:\n    kind: datastore\n    proxy:\n      service: HardwareInfo\n"
+            "      get:\n        method: %s\n" % method)
+
+
+def gauge(wid, title, desc, fmt, label, prop, colour):
+    return (WIDGET % (wid, title, desc, 5000) + GAUGES +
+            "  type: chart\n  chart:\n    type: gauge\n    maxHeight: \"150px\"\n    min: 0\n"
+            "    max: 100\n    displayValue: true\n    label:\n      formatter: template\n"
+            "      formatterConfig: \"{%% if value == value %%}%s{%% else %%}No reading{%% endif %%}\"\n"
+            "    dataConfig:\n      - label: _(\"%s\")\n        prop: %s\n"
+            "        backgroundColor: \"%s\"\n" % (fmt, label, prop, colour))
+
+
+def livechart(wid, title, desc, label, prop, colour, tick, top=None):
+    """A live chart of one getGauges value over the last five minutes.
+    getGauges is a read of the helper's live sample (cached for a second),
+    so the gauge and the chart of the same value share one reading."""
+    return (WIDGET % (wid, title, desc, 5000) + GAUGES +
+            "  type: livechart\n  livechart:\n    series:\n"
+            "      - prop: %s\n        label: _(\"%s\")\n        color: \"%s\"\n"
+            "    chart:\n      window: 300\n      min: 0\n%s"
+            "      ticks:\n        value: '%s'\n"
+            % (prop, label, colour, ("      max: %d\n" % top) if top else "", tick))
+
+
 write("dashboard.d", "hardwareinfo-summary.yaml", HEADER +
       WIDGET % ("c4f1a8e2-7d3b-4e96-a05c-2b9e6d1f8a37", "Hardware",
                 "The machine, processor, memory and integrated graphics.", 600000) +
+      store("getSummary") +
       "  type: datatable\n  datatable:\n    hasHeader: false\n    columns:\n" +
       col("Property", "property", 1) + col("Value", "value", 3) +
-      "    sorters: []\n    store:\n      proxy:\n        service: HardwareInfo\n"
-      "        get:\n          method: getSummary\n")
+      "    sorters: []\n")
 write("dashboard.d", "hardwareinfo-cores.yaml", HEADER +
       WIDGET % ("e7b2c591-4a6f-4d08-9e3b-8c1d5f2a7e60", "Processor clock per CPU",
                 "The clock of each CPU as a share of its maximum, and how busy it is.", 3000) +
+      store("getCoreBars") +
       "  type: datatable\n  datatable:\n    columns:\n" +
       col("CPU", "label", 1) +
       col("Clock", "level", 4, "progressBar",
           "        cellTemplateConfig:\n          text: \"{{ text }}\"\n") +
-      "    sorters: []\n    store:\n      proxy:\n        service: HardwareInfo\n"
-      "        get:\n          method: getCoreBars\n")
+      "    sorters: []\n")
 write("dashboard.d", "hardwareinfo-findings.yaml", HEADER +
       WIDGET % ("2a9d7f3c-1e5b-4c80-b6d4-9f0e3a7c2b58", "Hardware findings",
                 "Hardware problems such as a card on too few PCIe lanes or memory below its rated speed.",
                 600000) +
+      store("getFindings") +
       "  type: datatable\n  datatable:\n    columns:\n" +
       col("Level", "level", 1, "chip", LEVEL_MAP) + col("Finding", "finding", 4) +
-      "    sorters: []\n    store:\n      proxy:\n        service: HardwareInfo\n"
-      "        get:\n          method: getFindings\n")
+      "    sorters: []\n")
 write("dashboard.d", "hardwareinfo-gauge-cpu-temp.yaml",
-      WIDGET % ("5f3b8d21-6c4a-4e97-8b0d-1a7e9c2f5d36", "Processor temperature",
-                "The processor package temperature.", 5000) +
-      "  type: chart\n  chart:\n    type: gauge\n    maxHeight: \"150px\"\n    min: 0\n"
-      "    max: 100\n    displayValue: true\n    request:\n      service: HardwareInfo\n"
-      "      method: getGauges\n    label:\n      formatter: template\n"
-      "      formatterConfig: \"{% if value == value %}{{ value | tofixed(0) }} °C{% else %}No reading{% endif %}\"\n"
-      "    dataConfig:\n      - label: _(\"Temperature\")\n        prop: cpu_temp\n"
-      "        backgroundColor: \"#4cd964\"\n")
+      gauge("5f3b8d21-6c4a-4e97-8b0d-1a7e9c2f5d36", "Processor temperature",
+            "The processor package temperature.",
+            "{{ value | tofixed(0) }} °C", "Temperature", "cpu_temp", "#4cd964"))
 write("dashboard.d", "hardwareinfo-gauge-gpu.yaml",
-      WIDGET % ("8b6e4a19-3d7c-4f25-a9e1-6c0b2d8f4e73", "Integrated graphics in use",
-                "How busy the graphics part of the processor is. Intel graphics reports only how much of the time it is awake.", 5000) +
-      "  type: chart\n  chart:\n    type: gauge\n    maxHeight: \"150px\"\n    min: 0\n"
-      "    max: 100\n    displayValue: true\n    request:\n      service: HardwareInfo\n"
-      "      method: getGauges\n    label:\n      formatter: template\n"
-      "      formatterConfig: \"{% if value == value %}{{ value | tofixed(0) }} %{% else %}No reading{% endif %}\"\n"
-      "    dataConfig:\n      - label: _(\"In use\")\n        prop: gpu_busy\n"
-      "        backgroundColor: \"#5ac8fa\"\n")
+      gauge("8b6e4a19-3d7c-4f25-a9e1-6c0b2d8f4e73", "Integrated graphics in use",
+            "How busy the graphics part of the processor is. Intel graphics reports only how much of the time it is awake.",
+            "{{ value | tofixed(0) }} %", "In use", "gpu_busy", "#5ac8fa"))
 write("dashboard.d", "hardwareinfo-cpu-power.yaml",
       WIDGET % ("0d9c2e57-8a1f-4b63-9e4d-3b7f6a2c1e08", "Processor power",
                 "The power the processor package draws now (RAPL), where the processor reports it.",
-                5000) +
+                5000) + GAUGES +
       "  type: value\n  value:\n    icon: \"mdi:flash\"\n    title: _(\"Processor power\")\n"
-      "    value: \"{% if cpu_power %}{{ cpu_power }} W{% else %}No reading{% endif %}\"\n"
-      "    request:\n      service: HardwareInfo\n      method: getGauges\n")
+      "    value: \"{% if cpu_power %}{{ cpu_power }} W{% else %}No reading{% endif %}\"\n")
+write("dashboard.d", "hardwareinfo-live-cpu-temp.yaml",
+      livechart("c3f85d07-1dd2-49c1-b0b7-3749da7d90a0", "Processor temperature, last 5 minutes",
+                "The processor package temperature as it changes.",
+                "Temperature", "cpu_temp", "#4cd964", "{{ value | tofixed(0) }} °C", 100))
+write("dashboard.d", "hardwareinfo-live-cpu-power.yaml",
+      livechart("41b6adb2-7a5d-4b34-b3c6-a8c2b4a404bf", "Processor power, last 5 minutes",
+                "The power the processor package draws (RAPL) as it changes, where the processor reports it.",
+                "Power", "cpu_power", "#f78f00", "{{ value | tofixed(1) }} W"))
+write("dashboard.d", "hardwareinfo-live-gpu.yaml",
+      livechart("62bcd474-7606-4e44-9592-fe15631f1d2d", "Integrated graphics in use, last 5 minutes",
+                "How busy the graphics part of the processor is, as it changes. Intel graphics reports only how much of the time it is awake.",
+                "In use", "gpu_busy", "#5ac8fa", "{{ value | tofixed(0) }} %", 100))
 print("written", len(PAGES), "pages")
