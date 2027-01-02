@@ -8,6 +8,10 @@ data:
   title: _("Integrated graphics in use")
   description: _("How busy the graphics part of the processor is. Intel graphics reports only how much of the time it is awake.")
   reloadPeriod: 5000
+  dataSource:
+    kind: request
+    service: HardwareInfo
+    method: getGauges
   type: chart
   chart:
     type: gauge
@@ -15,9 +19,6 @@ data:
     min: 0
     max: 100
     displayValue: true
-    request:
-      service: HardwareInfo
-      method: getGauges
     label:
       formatter: template
       formatterConfig: "{% if value == value %}{{ value | tofixed(0) }} %{% else %}No reading{% endif %}"

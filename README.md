@@ -21,7 +21,7 @@ An OpenMediaVault 8 plugin that shows the hardware of your server under **Diagno
 - **PCIe**: every device with its link now and its best link, the slot, and the slowest link on its path to the processor.
 - **Storage**, **Network**, **USB**: controllers, disks and adapters, how they connect and how fast, with live throughput against the link.
 - **Sensors**, **System**, **Other devices**, and a **Report** page with a plain-text copy of everything, for an issue or a forum post.
-- Dashboard widgets: summary, clock per CPU, processor temperature and power, integrated graphics, findings.
+- Dashboard widgets: summary, clock per CPU, processor temperature and power, integrated graphics, findings, and live charts of the temperature, power and graphics over the last five minutes.
 
 Serials and MAC addresses are hidden unless you turn them on in **Settings**. The Report page never contains them.
 
@@ -43,7 +43,7 @@ Then reload the OMV web interface in your browser, and open **Diagnostics › Ha
 
 The script adds the plugin's signed package repository and installs the plugin from it, so new versions show up in **System › Update Management**. The repository is pinned: apt takes only this plugin from it, never another package. The script sends nothing anywhere. To remove the plugin, select it in **System › Plugins** and click **Remove**.
 
-The plugin needs OpenMediaVault 8. It also installs `pciutils`, `usbutils`, `ethtool` and `dmidecode` from Debian, if they are not there.
+The plugin needs OpenMediaVault 8.10 or later. It also installs `pciutils`, `usbutils`, `ethtool` and `dmidecode` from Debian, if they are not there.
 
 To install by hand instead, download the `.deb` from the [releases page](https://github.com/nader-eloshaiker/openmediavault-hardwareinfo/releases) and run `apt install ./openmediavault-hardwareinfo_<version>_all.deb` as root; the package adds the same repository. To check the download, also get `SHA256SUMS` from the release, and run `sha256sum -c --ignore-missing SHA256SUMS` in the same folder. With the GitHub CLI, `gh attestation verify openmediavault-hardwareinfo_<version>_all.deb --repo nader-eloshaiker/openmediavault-hardwareinfo` also checks that this repository's release workflow built the file.
 

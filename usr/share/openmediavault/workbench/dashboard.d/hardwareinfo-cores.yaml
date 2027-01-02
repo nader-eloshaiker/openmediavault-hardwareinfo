@@ -11,6 +11,12 @@ data:
   title: _("Processor clock per CPU")
   description: _("The clock of each CPU as a share of its maximum, and how busy it is.")
   reloadPeriod: 3000
+  dataSource:
+    kind: datastore
+    proxy:
+      service: HardwareInfo
+      get:
+        method: getCoreBars
   type: datatable
   datatable:
     columns:
@@ -27,8 +33,3 @@ data:
         cellTemplateConfig:
           text: "{{ text }}"
     sorters: []
-    store:
-      proxy:
-        service: HardwareInfo
-        get:
-          method: getCoreBars

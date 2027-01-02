@@ -1,0 +1,25 @@
+version: "1.0"
+type: dashboard-widget
+data:
+  id: 41b6adb2-7a5d-4b34-b3c6-a8c2b4a404bf
+  permissions:
+    role:
+      - admin
+  title: _("Processor power, last 5 minutes")
+  description: _("The power the processor package draws (RAPL) as it changes, where the processor reports it.")
+  reloadPeriod: 5000
+  dataSource:
+    kind: request
+    service: HardwareInfo
+    method: getGauges
+  type: livechart
+  livechart:
+    series:
+      - prop: cpu_power
+        label: _("Power")
+        color: "#f78f00"
+    chart:
+      window: 300
+      min: 0
+      ticks:
+        value: '{{ value | tofixed(1) }} W'
